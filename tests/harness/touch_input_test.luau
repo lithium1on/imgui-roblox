@@ -337,6 +337,7 @@ local function run(mode, library)
 	-- Two fingers scroll the list under them, and click nothing
 	local cx, cy = center(state.childRect)
 	local before = state.scroll
+	local cameraFinger, cameraResult = touch(1100, 700)
 	local a = touch(cx - 30, cy + 30)
 	step(1)
 	local b = touch(cx + 30, cy + 30)
@@ -346,8 +347,11 @@ local function run(mode, library)
 	step(3)
 	lift(a)
 	lift(b)
+	move(cameraFinger, 1100, 640)
+	lift(cameraFinger)
 	step(3)
-	check(name(string.format("two fingers dragging up scroll the list down (%.1f to %.1f)", before, state.scroll)), state.scroll > before and state.clicks == 1)
+	check(name(string.format("two fingers scroll normally while another finger is on the game (%.1f to %.1f)", before, state.scroll)),
+		cameraResult == Enum.ContextActionResult.Pass and state.scroll > before and state.clicks == 1)
 
 	-- Holding one finger still is a right click
 	x, y = center(state.textRect)
@@ -394,6 +398,6 @@ end
 
 run("DrawingImmediate", MockDrawingImmediate)
 run("Drawing", MockDrawing)
-run("Cesium", nil)
+run("Studio", nil)
 
 print(string.format("RESULT %d failure(s)", failures))

@@ -16,6 +16,9 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from minify_luau import tokenize  # noqa: E402
+from file_utils import write_atomic  # noqa: E402
+
+ADDON_PROTOCOL = 1
 
 WATERMARK = r"""    ___ __  __    _
    / (_) /_/ /_  (_)_  ______ ___
@@ -32,18 +35,24 @@ LEXEMES = re.compile(
 
 
 def strip_comments(source: str, name: str) -> str:
-    if "`" in LEXEMES.sub("", source):
+    parts = []
+    previous_match = copied = 0
+    for match in LEXEMES.finditer(source):
+        if "`" in source[previous_match:match.start()]:
+            raise ValueError(f"{name}: interpolated strings are not supported by the comment stripper")
+        previous_match = match.end()
+        if match.group("comment") is not None:
+            parts.append(source[copied:match.start()])
+            parts.append("\n" * match.group().count("\n") or " ")
+            copied = match.end()
+    if "`" in source[previous_match:]:
         raise ValueError(f"{name}: interpolated strings are not supported by the comment stripper")
+    if not parts:
+        # Spider's minifier already removed comments. This path leaves its token stream untouched.
+        return source if source.endswith("\n") else source + "\n"
 
-    def replace(m: re.Match) -> str:
-        if m.group("comment") is None:
-            return m.group(0)
-        newlines = m.group(0).count("\n")
-        return "\n" * newlines if newlines else " "
-
-    stripped = LEXEMES.sub(replace, source)
-    lines = [line.rstrip() for line in stripped.split("\n")]
-    result = "\n".join(line for line in lines if line.strip()) + "\n"
+    parts.append(source[copied:])
+    result = "".join(parts).rstrip("\n") + "\n"
     if [token[:2] for token in tokenize(result)] != [token[:2] for token in tokenize(source)]:
         raise AssertionError(f"{name}: removing comments changed the code")
     return result
@@ -59,13 +68,43 @@ def header(date: str, version: str, optimize_directive: bool, notice: str | None
     return "\n".join(lines) + "\n"
 
 
+def read_source(path: str) -> str:
+    return strip_comments(pathlib.Path(path).read_text(encoding="utf-8"), path)
+
+
+def wasm_factory(path: str) -> str:
+    """Wrap a translated module in a factory that accepts imports and returns exports."""
+    return (
+        "(function()\n" + read_source(path) +
+        "return function(imports)\n"
+        "\trt_import_map = imports\n"
+        "\trt_export_map = {}\n"
+        "\tmodule()\n"
+        "\treturn rt_export_map\n"
+        "end\n"
+        "end)()"
+    )
+
+
+def write_bundle(path: str, top: str, parts: list[str]) -> None:
+    body = "".join(parts)
+    leftover = next((m for m in LEXEMES.finditer(body) if m.group("comment") is not None), None)
+    if leftover is not None:
+        raise AssertionError(f"{path}: a comment is left after the header: {leftover.group(0)[:60]!r}")
+    out = pathlib.Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_atomic(out, (top + body).encode("utf-8"))
+    print(f"wrote {out} ({out.stat().st_size / 1e6:.2f} MB)")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--wasm-luau", required=True)
     parser.add_argument("--runtime", required=True)
     parser.add_argument("--renderer", required=True)
     parser.add_argument("--bindings")
-    parser.add_argument("--version", default="1.92.9b")
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--docking", action="store_true")
     parser.add_argument("--date", default=datetime.date.today().isoformat())
     parser.add_argument("--optimize-directive", action="store_true", help="add --!optimize 2 to the header")
     parser.add_argument("--notice", help="one extra header line, e.g. license notices")
@@ -73,40 +112,21 @@ def main() -> None:
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    def read(path: str) -> str:
-        return strip_comments(pathlib.Path(path).read_text(encoding="utf-8"), path)
-
-    top = header(args.date, args.version, args.optimize_directive, args.notice)
+    label = args.version + (" docking" if args.docking else "")
+    top = header(args.date, label, args.optimize_directive, args.notice)
     parts = [
-        top,
-        "local WasmInstantiate = (function()\n",
-        read(args.wasm_luau),
-        "return function(imports)\n"
-        "\trt_import_map = imports\n"
-        "\trt_export_map = {}\n"
-        "\tmodule()\n"
-        "\treturn rt_export_map\n"
-        "end\n"
-        "end)()\n",
+        f"local WasmInstantiate = {wasm_factory(args.wasm_luau)}\n",
         "local InstallBindings = (function()\n",
-        read(args.bindings) if args.bindings else "return nil\n",
+        read_source(args.bindings) if args.bindings else "return nil\n",
         "end)()\n",
         "local Renderer = (function()\n",
-        read(args.renderer),
+        read_source(args.renderer),
         "end)()\n",
         "return (function(...)\n",
-        read(args.runtime),
-        f"end)(WasmInstantiate, InstallBindings, Renderer, {json.dumps(args.build_name)})\n",
+        read_source(args.runtime),
+        f"end)(WasmInstantiate, InstallBindings, Renderer, {json.dumps(args.build_name)}, {json.dumps(args.version)}, {ADDON_PROTOCOL})\n",
     ]
-    source = "".join(parts)
-    leftover = next((m for m in LEXEMES.finditer(source) if m.group("comment") is not None and m.start() >= len(top)), None)
-    if leftover is not None:
-        raise AssertionError(f"a comment is left in the bundle: {leftover.group(0)[:60]!r}")
-
-    out = pathlib.Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(source, encoding="utf-8", newline="\n")
-    print(f"wrote {out} ({out.stat().st_size / 1e6:.2f} MB)")
+    write_bundle(args.out, top, parts)
 
 
 if __name__ == "__main__":

@@ -128,7 +128,7 @@ local cases = {
 	{ "unknown font name", base({ RenderMode = "Drawing", Drawing = MockDrawing, Font = "Comic" }), "unknown font" },
 	{ "font of the wrong type", base({ RenderMode = "Drawing", Drawing = MockDrawing, Font = {} }), "fonts are Drawing font indices" },
 	{ "DrawingImmediate without GetPaint while AutoRender is on", { RenderMode = "DrawingImmediate", DrawingImmediate = { FilledRectangle = function() end }, Input = false }, "GetPaint is missing" },
-	{ "the removed Studio mode", base({ RenderMode = "Studio" }), "unknown RenderMode" },
+	{ "Studio outside Roblox", base({ RenderMode = "Studio" }), "needs Roblox UI instances" },
 }
 for _, case in cases do
 	ok, err = pcall(ImGui.Init, case[2])

@@ -1,9 +1,10 @@
 -- Dear ImGui for Roblox: runtime
 -- Glue between the Luau translation of Dear ImGui (C++ -> WebAssembly with Emscripten -> Luau with Spider),
--- the render modes in renderer.luau (DrawingImmediate, Drawing, Cesium) and UserInputService.
--- The bundle calls this chunk with (WasmInstantiate, InstallBindings, Renderer, bundle name).
+-- the render modes in renderer.luau (DrawingImmediate, Drawing, Studio) and UserInputService.
+-- The bundle passes its factories, renderer, name, Dear ImGui version and addon protocol.
 
-local WasmInstantiate, InstallBindings, Renderer, BuildName = ...
+local WasmInstantiate, InstallBindings, Renderer, BuildName, ImGuiVersion, ADDON_PROTOCOL = ...
+local DEFAULT_FONT_SIZE = 13
 
 local band, bor, rshift, lshift = bit32.band, bit32.bor, bit32.rshift, bit32.lshift
 local readu8, readu16, readu32, readi32 = buffer.readu8, buffer.readu16, buffer.readu32, buffer.readi32
@@ -21,7 +22,7 @@ local warn = warn or function(...)
 end
 
 local ImGui = {}
-ImGui.Version = "1.92.9b"
+ImGui.Version = ImGuiVersion
 local Raw = ImGui -- this bundle's own functions; a script's ImGui table can point at another bundle's
 
 local Api = {} -- shared with the generated bindings
@@ -631,7 +632,7 @@ local function CreateUserInput(options, hitTest)
 	elseif longPress == false then
 		longPress = nil
 	end
-	local scrollUnit = 5 * (options.FontSize or 13) / (options.TouchScrollSpeed or 1) -- pixels per wheel notch (5 lines)
+	local scrollUnit = 5 * (options.FontSize or DEFAULT_FONT_SIZE) / (options.TouchScrollSpeed or 1) -- pixels per wheel notch (5 lines)
 	local touches, touchCount, primary = {}, 0, nil
 	local sunkTouches = {}
 	local lastX, lastY = nil, nil -- the last mouse position sent
@@ -656,9 +657,11 @@ local function CreateUserInput(options, hitTest)
 	local function touchCenter()
 		local sx, sy, n = 0, 0, 0
 		for _, record in touches do
-			sx += record.x
-			sy += record.y
-			n += 1
+			if not record.ignored then
+				sx += record.x
+				sy += record.y
+				n += 1
+			end
 		end
 		return sx / math.max(n, 1), sy / math.max(n, 1)
 	end
@@ -1275,7 +1278,7 @@ local function AllocateFontSlot(font)
 	error("[ImGui] at most 8 different fonts can be used at once", 3)
 end
 
-local CesiumParent = nil -- where ImGui.Cesium.Parent says the ScreenGui goes; nil picks gethui(), CoreGui or PlayerGui
+local StudioParent = nil -- where ImGui.Studio.Parent says the ScreenGui goes; nil picks gethui(), CoreGui or PlayerGui
 
 -- (Instance below is Roblox's: this bundle's own Instance table is declared further down)
 local function ResolveRenderMode(options)
@@ -1315,7 +1318,10 @@ local function CreateBackend(mode, options)
 		end
 		return Renderer.Drawing(lib, FontSlots, options), nil
 	elseif mode == Renderer.InstanceMode then
-		return Renderer.Cesium(FontSlots, options, CesiumParent), nil
+		if Instance == nil or Instance.new == nil then
+			error('[ImGui] RenderMode "Studio" needs Roblox UI instances', 3)
+		end
+		return Renderer.Studio(FontSlots, options, StudioParent), nil
 	end
 	if type(options.Renderer) ~= "table" then
 		error("[ImGui] options.Renderer must be a table implementing Rect, Polygon and Text", 3)
@@ -1352,8 +1358,7 @@ local function StartFrameLoop(mode, options, paintLibrary)
 end
 
 -- Creates this bundle's Dear ImGui context: render mode, input, the default font and docking come from `options`
-local function StartContext(options)
-	local mode = ResolveRenderMode(options)
+local function StartContext(options, mode)
 	tclear(FontSlots)
 	local baseSlot = AllocateFontSlot(Renderer.ResolveFont(mode, options.Font))
 	local backend, paintLibrary = CreateBackend(mode, options)
@@ -1374,7 +1379,7 @@ local function StartContext(options)
 		end
 
 		F._initialize[1](F._initialize)
-		F.rbx_init[1](F.rbx_init, baseSlot, options.FontSize or 13)
+		F.rbx_init[1](F.rbx_init, baseSlot, options.FontSize or DEFAULT_FONT_SIZE)
 
 		local keyBegin = F.rbx_key_named_begin[1](F.rbx_key_named_begin)
 		local keyEnd = F.rbx_key_named_end[1](F.rbx_key_named_end)
@@ -1493,7 +1498,8 @@ end
 -- to that bundle: window settings come across as .ini data, styles field by field, and fonts are added again.
 -- Script record: { Table, Options, Callbacks, Fonts, Instance, Shared, Style, FontPtr, FontSize, Leaving }
 
-local SHARE_KEY = "DearImGuiRoblox.Share.1" -- bump the number when Instance or script records change shape
+local SHARE_PROTOCOL = 1 -- bump when Instance or script records change shape
+local SHARE_KEY = "DearImGuiRoblox.Share." .. SHARE_PROTOCOL
 
 -- The style a script edits: the context style while its callbacks run (or when it's the first script), else its slot.
 -- While another script's callbacks run, the first script's style sits in that script's slot.
@@ -1554,8 +1560,6 @@ end
 -- called through the module's exports (build.py exports what the addons import). Install(host) returns the hooks the
 -- runtime calls per script: Bind(script) gives the fields added to the script's ImGui table, Leave(script) frees what
 -- the script created, and Snapshot(script) / Restore(script, data) carry that to another bundle's context.
-
-local ADDON_PROTOCOL = 1
 
 local function AddonList(value, level)
 	if value == nil then
@@ -1750,7 +1754,7 @@ local function RemoveScript(script)
 	end
 end
 
-Instance = { Protocol = 1, Version = ImGui.Version }
+Instance = { Protocol = SHARE_PROTOCOL, Version = ImGui.Version }
 
 function Instance.Alive()
 	return Initialized
@@ -1768,12 +1772,12 @@ function Instance.RenderMode()
 	return RenderMode
 end
 
--- The ScreenGui of the Cesium mode, and where it goes (nil in the other modes)
-function Instance.CesiumGui()
+-- The ScreenGui of the Studio mode, and where it goes (nil in the other modes)
+function Instance.StudioGui()
 	return if Backend ~= nil and Backend.GetScreenGui ~= nil then Backend.GetScreenGui() else nil
 end
 
-function Instance.SetCesiumParent(parent)
+function Instance.SetStudioParent(parent)
 	if Backend ~= nil and Backend.SetParent ~= nil then
 		Backend.SetParent(parent)
 	end
@@ -1852,7 +1856,7 @@ function Instance.Attach(script, restore)
 	script.Instance = Instance
 	if #Scripts > 0 then
 		script.Style = (F.rbx_style_new[1](F.rbx_style_new))
-		script.FontSize = options.FontSize or 13
+		script.FontSize = options.FontSize or DEFAULT_FONT_SIZE
 		script.FontPtr = AddFontToContext(options.Font, script.FontSize, false)
 	else
 		script.Style, script.FontPtr, script.FontSize = nil, nil, nil -- the context was created with its font
@@ -1892,7 +1896,7 @@ function Instance.Detach(script)
 	end
 end
 
-local function ShareGroup()
+local function ShareGroup(mode)
 	local ok, env = pcall(function()
 		return if type(getgenv) == "function" then getgenv() elseif type(shared) == "table" then shared else nil
 	end)
@@ -1904,10 +1908,11 @@ local function ShareGroup()
 		registry = {}
 		rawset(env, SHARE_KEY, registry)
 	end
-	local group = registry[Instance.Version]
+	local key = Instance.Version .. ":" .. mode
+	local group = registry[key]
 	if group == nil then
 		group = {}
-		registry[Instance.Version] = group
+		registry[key] = group
 	end
 	return group
 end
@@ -1950,7 +1955,7 @@ local function TakeOver(old)
 		addons[index] = old.SnapshotAddons(script)
 	end
 	local ini = old.SaveIni()
-	StartContext(moving[1].Options)
+	StartContext(moving[1].Options, old.RenderMode())
 	local ok, err = pcall(function()
 		Raw.LoadIniSettings(ini)
 		for index, script in moving do
@@ -1990,10 +1995,11 @@ function ScriptFunctions.Init(options)
 		error("[ImGui] Docking needs a docking build: docking.luau or docking_debug.luau", 2)
 	end
 	local addons = AddonList(options.Addons, 2)
+	local mode = ResolveRenderMode(options)
 	local startTime = clock()
 	Script.Options, Script.Addons = options, addons
 
-	local group = if options.Share ~= false and options.AutoRender ~= false and options.Renderer == nil then ShareGroup() else nil
+	local group = if options.Share ~= false and options.AutoRender ~= false and options.Renderer == nil then ShareGroup(mode) else nil
 	local host = if group ~= nil then group.Host else nil
 	if host ~= nil and (type(host) ~= "table" or host.Protocol ~= Instance.Protocol or not host.Alive()) then
 		group.Host, host = nil, nil
@@ -2018,7 +2024,7 @@ function ScriptFunctions.Init(options)
 	end
 	if Script.Instance == nil then
 		if not Initialized then
-			StartContext(options)
+			StartContext(options, mode)
 			if group ~= nil and group.Host == nil then
 				group.Host, Group = Instance, group
 			end
@@ -2033,8 +2039,8 @@ function ScriptFunctions.Init(options)
 		BindScript(Script, Instance)
 	end
 	Script.Shared = Script.Instance ~= Instance or Group ~= nil
-	if CesiumParent ~= nil and Script.Instance ~= Instance then
-		Script.Instance.SetCesiumParent(CesiumParent)
+	if StudioParent ~= nil and Script.Instance ~= Instance then
+		Script.Instance.SetStudioParent(StudioParent)
 	end
 	ImGui.InitTime = clock() - startTime
 	return ImGui
@@ -2132,7 +2138,7 @@ end
 -- ImGui.PushFont(font, size): an ImFont pointer, or when sharing a table that follows the script to another bundle.
 function ScriptFunctions.AddFont(font, sizePixels, mergeMode)
 	local instance = CurrentInstance(2)
-	sizePixels = sizePixels or 13
+	sizePixels = sizePixels or DEFAULT_FONT_SIZE
 	local pointer = instance.AddFont(font, sizePixels, mergeMode)
 	if not Script.Shared then
 		return pointer
@@ -2230,16 +2236,16 @@ function Step(deltaTime, displayWidth, displayHeight)
 	stats.Total = clock() - t0
 end
 
--- ImGui.Cesium: settings of the Cesium render mode (Roblox UI instances), kept apart from Init's options.
---   ImGui.Cesium.Parent = gethui()   where the ScreenGui lives; before or after Init, nil picks gethui(), CoreGui or PlayerGui
---   ImGui.Cesium.ScreenGui           the ScreenGui while the mode runs (read only)
+-- ImGui.Studio: settings of the Studio render mode (Roblox UI instances), kept apart from Init's options.
+--   ImGui.Studio.Parent = gethui()   where the ScreenGui lives; before or after Init, nil picks gethui(), CoreGui or PlayerGui
+--   ImGui.Studio.ScreenGui           the ScreenGui while the mode runs (read only)
 -- A script that joins another script's context moves that context's ScreenGui too.
 ScriptFunctions[Renderer.InstanceMode] = setmetatable({}, {
 	__index = function(_, key)
 		local instance = Script.Instance
-		local gui = if instance ~= nil and not Script.Leaving then instance.CesiumGui() else nil
+		local gui = if instance ~= nil and not Script.Leaving then instance.StudioGui() else nil
 		if key == "Parent" then
-			return if gui ~= nil then gui.Parent else CesiumParent
+			return if gui ~= nil then gui.Parent else StudioParent
 		elseif key == "ScreenGui" then
 			return gui
 		end
@@ -2252,10 +2258,10 @@ ScriptFunctions[Renderer.InstanceMode] = setmetatable({}, {
 		if value ~= nil and type(value) ~= "userdata" and type(value) ~= "table" then
 			error("[ImGui] ImGui." .. Renderer.InstanceMode .. ".Parent must be an Instance", 2)
 		end
-		CesiumParent = value
+		StudioParent = value
 		local instance = Script.Instance
 		if instance ~= nil and not Script.Leaving then
-			instance.SetCesiumParent(value)
+			instance.SetStudioParent(value)
 		end
 	end,
 })

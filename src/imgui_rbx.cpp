@@ -37,7 +37,8 @@ extern "C" void imgui_rbx_assert_failed(const char* expr, const char* file, int 
 
 static bool RbxFont_FontSrcInit(ImFontAtlas*, ImFontConfig*) { return true; }
 static void RbxFont_FontSrcDestroy(ImFontAtlas*, ImFontConfig*) {}
-static bool RbxFont_FontSrcContainsGlyph(ImFontAtlas*, ImFontConfig*, ImWchar codepoint) { return codepoint != 0; }
+// The host draws the character itself, so the codepoint doubles as the glyph index.
+static int RbxFont_FontSrcGetGlyphIndex(ImFontAtlas*, ImFontConfig*, ImWchar codepoint) { return (int)codepoint; }
 
 static bool RbxFont_FontBakedInit(ImFontAtlas*, ImFontConfig* src, ImFontBaked* baked, void*)
 {
@@ -49,7 +50,7 @@ static bool RbxFont_FontBakedInit(ImFontAtlas*, ImFontConfig* src, ImFontBaked* 
     return true;
 }
 
-static bool RbxFont_FontBakedLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, void*, ImWchar codepoint, ImFontGlyph* out_glyph, float* out_advance_x)
+static bool RbxFont_FontBakedLoadGlyph(ImFontAtlas* atlas, ImFontConfig* src, ImFontBaked* baked, void*, int codepoint, ImFontGlyph* out_glyph, float* out_advance_x)
 {
     const unsigned int slot = src->FontLoaderFlags & 7;
     const double advance_d = rbx_host_glyph_advance((int)slot, (double)baked->Size, (int)codepoint);
@@ -98,7 +99,7 @@ static void RbxFont_SetupLoader()
     g_RbxFontLoader.Name = "roblox_drawing";
     g_RbxFontLoader.FontSrcInit = RbxFont_FontSrcInit;
     g_RbxFontLoader.FontSrcDestroy = RbxFont_FontSrcDestroy;
-    g_RbxFontLoader.FontSrcContainsGlyph = RbxFont_FontSrcContainsGlyph;
+    g_RbxFontLoader.FontSrcGetGlyphIndexFromCodepoint = RbxFont_FontSrcGetGlyphIndex;
     g_RbxFontLoader.FontBakedInit = RbxFont_FontBakedInit;
     g_RbxFontLoader.FontBakedLoadGlyph = RbxFont_FontBakedLoadGlyph;
 }
@@ -271,7 +272,6 @@ RBX_EXPORT void rbx_new_frame(double display_w, double display_h, double delta_t
     // DrawingImmediate has no textures or per-vertex colors: anti-aliased fringes would render as opaque smears.
     ImGuiStyle& style = ImGui::GetStyle();
     style.AntiAliasedLines = false;
-    style.AntiAliasedLinesUseTex = false;
     style.AntiAliasedFill = false;
 
     ImGui::NewFrame();

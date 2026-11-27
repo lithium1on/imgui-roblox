@@ -16,7 +16,7 @@
 
 local Modules, Enums, Common = ...
 
-local ImNodesAddon = { Name = "ImNodes", Protocol = 1, ImGuiVersion = "1.92.9b", Modules = Modules }
+local ImNodesAddon = { Name = "ImNodes", Modules = Modules }
 
 function ImNodesAddon.Install(host)
 	local C = Common(host)

@@ -16,7 +16,7 @@ local Modules, _, Common = ...
 local sqrt, tan, rad, floor = math.sqrt, math.tan, math.rad, math.floor
 local readf32, writef32 = buffer.readf32, buffer.writef32
 
-local ImGuizmoAddon = { Name = "ImGuizmo", Protocol = 1, ImGuiVersion = "1.92.9b", Modules = Modules }
+local ImGuizmoAddon = { Name = "ImGuizmo", Modules = Modules }
 
 local OPERATION = {
 	TRANSLATE_X = 1, TRANSLATE_Y = 2, TRANSLATE_Z = 4, ROTATE_X = 8, ROTATE_Y = 16, ROTATE_Z = 32, ROTATE_SCREEN = 64,

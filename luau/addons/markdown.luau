@@ -12,7 +12,7 @@
 
 local Modules, Enums, Common = ...
 
-local MarkdownAddon = { Name = "Markdown", Protocol = 1, ImGuiVersion = "1.92.9b", Modules = Modules }
+local MarkdownAddon = { Name = "Markdown", Modules = Modules }
 
 local HEADING_SCALES = { 1.6, 1.3, 1.1 }
 local HEADING_SEPARATORS = { true, true, false }

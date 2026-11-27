@@ -69,8 +69,6 @@ local ScrollAlignments = { Top = 0, Middle = 1, Bottom = 2 }
 
 local IDE = {
 	Name = "IDE",
-	Protocol = 1, -- the runtime's addon interface
-	ImGuiVersion = "1.92.9b",
 	Modules = Modules,
 	Languages = table.clone(EditorLanguages),
 	Colors = table.clone(EditorColors),

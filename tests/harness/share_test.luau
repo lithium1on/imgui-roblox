@@ -251,4 +251,22 @@ A.Shutdown()
 B.Shutdown()
 check("Share = false: both shut down", #paintCallbacks == 0)
 
+-- An explicit renderer must still be honored while another renderer hosts a shared context.
+local runFrames = 0
+game = { GetService = function(_, name)
+	if name == "RunService" then
+		return { RenderStepped = { Connect = function()
+			runFrames += 1
+			return { Disconnect = function() runFrames -= 1 end }
+		end } }
+	end
+end }
+A.Init(options({}))
+B.Init(options({ RenderMode = "Drawing", Drawing = MockDrawing }))
+check("Different render modes get separate contexts", A.RenderMode == "DrawingImmediate" and B.RenderMode == "Drawing"
+	and A.GetShareInfo().Scripts == 1 and B.GetShareInfo().Scripts == 1 and #paintCallbacks == 1 and runFrames == 1)
+A.Shutdown()
+B.Shutdown()
+check("Both render loops disconnect", #paintCallbacks == 0 and runFrames == 0)
+
 realPrint(string.format("RESULT %d failure(s)", failures))

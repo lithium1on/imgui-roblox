@@ -14,7 +14,7 @@
 
 local Modules, _, Common = ...
 
-local NotifyAddon = { Name = "Notify", Protocol = 1, ImGuiVersion = "1.92.9b", Modules = Modules }
+local NotifyAddon = { Name = "Notify", Modules = Modules }
 
 local TOAST_TYPES = { None = 0, Success = 1, Warning = 2, Error = 3, Info = 4 }
 

@@ -174,7 +174,7 @@ def minify(text: str):
 def main() -> None:
     source = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
     result, renamed, parens = minify(source)
-    pathlib.Path(sys.argv[2]).write_text(result, encoding="utf-8", newline="\n")
+    pathlib.Path(sys.argv[2]).write_bytes((result).encode("utf-8"))
     print(
         f"minify_luau: {renamed} names shortened, {parens} parenthesized atoms unwrapped "
         f"({len(source) / 1e6:.2f} MB -> {len(result) / 1e6:.2f} MB)"
