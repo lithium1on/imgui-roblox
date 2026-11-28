@@ -2,8 +2,8 @@
 
 # Dear ImGui for Roblox
 
-The real [Dear ImGui](https://github.com/ocornut/imgui) v1.92.9b, compiled to Luau, for Roblox executors.<br>
-Drawn with Potassium's **DrawingImmediate**, any executor's **Drawing** library, or real Roblox UI (**Cesium**, which also runs in Studio).
+The real [Dear ImGui](https://github.com/ocornut/imgui), compiled to Luau for Roblox.<br>
+Drawn with Potassium's **DrawingImmediate**, an executor's **Drawing** library, or Roblox UI in **Studio** mode.
 
 **[Download](../../releases/latest)** · **[Wiki](../../wiki)** · **[Getting started](../../wiki/Getting-Started)** · **[API guide](../../wiki/Luau-API-Guide)**
 
@@ -17,21 +17,20 @@ Drawn with Potassium's **DrawingImmediate**, any executor's **Drawing** library,
 |---|---|
 | **Compatibility** | Runs on Potassium's DrawingImmediate, on any executor with a Drawing library and, as Roblox UI instances, in Studio and anywhere else; detected automatically, with any keyboard layout, with a mouse or a finger. |
 | **Stability** | Unmodified Dear ImGui, and every bundle, addon and example goes through the headless tests before a release. |
-| **Size** | One file per build, from 3.2 MB; addons such as the IDE are separate files, loaded only by the scripts that use them. |
+| **Size** | One file per bundle, with addons loaded separately by the scripts that use them. |
 | **Parity** | Dear ImGui's API from Luau under its C++ names, generated from Dear ImGui's own metadata, docking branch included. |
-| **Optimization** | The translated code is rewritten, minified and compiled at Luau's optimization level 2: frames about 15% faster than before. |
+| **Optimization** | The C++ core uses size optimization, and the generated source is minified and runs at Luau optimization level 2. |
 
 ## Features
 
 - **Unmodified Dear ImGui**: windows, menus, tabs, tables, trees, plots, color pickers, text input, popups, the demo
   window and the metrics tools. C++ compiled to WebAssembly with Emscripten, translated to Luau with
   [Spider](https://github.com/SovereignSatellite/Spider).
-- **The whole API from Luau**: 454 functions generated from [dear_bindings](https://github.com/dearimgui/dear_bindings)
+- **The ImGui API from Luau**: bindings generated from [dear_bindings](https://github.com/dearimgui/dear_bindings)
   metadata, named like the C++ API. Out parameters come back as return values; draw lists, style and IO are handles.
 - **Three render modes, detected automatically**: DrawingImmediate (Potassium), the Drawing library (other executors) and
-  **Cesium**, which draws with Roblox UI instances (`Frame`, `TextLabel`, `UICorner`, `UIGradient`) in a `ScreenGui`. Cesium is
-  the fallback where there is no Drawing library, such as Studio, and can be chosen with `RenderMode = "Cesium"`. Put its
-  ScreenGui somewhere with `ImGui.Cesium.Parent = gethui()` (before or after `Init`; without it: `gethui()`, `CoreGui`, then `PlayerGui`).
+  **Studio**, which draws with Roblox UI instances (`Frame`, `TextLabel`, `UICorner`, `UIGradient`) in a `ScreenGui`.
+  `Auto` selects Studio when the Drawing libraries are unavailable. Set `ImGui.Studio.Parent` before or after `Init`.
 - **Real input**: mouse, wheel, keyboard layouts (AZERTY, AltGr, accents), Ctrl+V paste. Clicks and keys don't reach
   the game while you use a window.
 - **Touch, in every render mode**: a finger is the mouse (hover, press, drag), two fingers scroll, holding one still is a
@@ -40,7 +39,7 @@ Drawn with Potassium's **DrawingImmediate**, any executor's **Drawing** library,
 - **Text measured with the executor's own fonts**, checked against drawn text at runtime so wrapping stays inside windows.
 - **Docking**: `docking.luau` is built from Dear ImGui's docking branch, so windows dock into each other and into
   dockspaces.
-- **Several scripts, one UI**: scripts that each load a bundle draw with one shared Dear ImGui context, so their windows
+- **Several scripts, one UI**: scripts using the same render mode can share a Dear ImGui context, so their windows
   stack, take focus and dock together, while each script keeps its own theme and font. `Share = false` opts out.
 - **Addons**: extra C++ widgets in their own files, linked into whichever bundle is running with
   `ImGui.Init({ Addons = ... })`:
@@ -53,8 +52,7 @@ Drawn with Potassium's **DrawingImmediate**, any executor's **Drawing** library,
   - **ImNodes**: [imnodes](https://github.com/Nelarius/imnodes) as `ImGui.ImNodes`, a node editor with pins, links and a minimap;
   - **Markdown**: [imgui_markdown](https://github.com/enkisoftware/imgui_markdown) as `ImGui.Markdown(text)`;
   - **Notify**: [ImGuiNotify](https://github.com/TyomaVader/ImGuiNotify) toasts with `ImGui.InsertNotification`.
-- **One file per build**: 3.2 MB for Dear ImGui, 3.7 MB with docking; the `_debug` builds add the demo
-  window and the debug tools.
+- **Debug bundles** add the demo window and debug tools.
 
 ## Quick start
 
@@ -62,7 +60,7 @@ Load the latest release straight from GitHub:
 
 ```lua
 local ImGui = loadstring(game:HttpGet("https://github.com/lithium1on/imgui-roblox/releases/latest/download/imgui.luau"))()
-ImGui.Init({ Font = "Monospace", FontSize = 14 }) -- DrawingImmediate on Potassium, Drawing elsewhere
+ImGui.Init({ Font = "Monospace", FontSize = 14 }) -- Automatically selects a renderer
 
 local speed = 16
 ImGui.OnFrame(function()
@@ -78,11 +76,13 @@ ImGui.OnFrame(function()
 end)
 ```
 
-Roblox UI instead of Drawing (Studio, or an executor without a Drawing library):
+For Roblox Studio, sync the bundle into `ReplicatedStorage` as a `ModuleScript` named `ImGui`. A Studio plugin can write
+the bundle with `ScriptEditorService:UpdateSourceAsync`, which supports the full source. Then run this from a `LocalScript`.
 
 ```lua
-ImGui.Cesium.Parent = gethui() -- optional; set it before or after Init
-ImGui.Init({ RenderMode = "Cesium", Font = "Monospace", FontSize = 14 })
+local ImGui = require(game:GetService("ReplicatedStorage"):WaitForChild("ImGui"))
+ImGui.Studio.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+ImGui.Init({ RenderMode = "Studio", Font = "Monospace", FontSize = 14 })
 ```
 
 With the IDE addon:
@@ -133,16 +133,16 @@ More in the wiki: [Getting started](../../wiki/Getting-Started) · [Init options
 
 | File | Size | Description |
 |---|---|---|
-| `imgui.luau` | 3.03 MB | Dear ImGui: every widget, without the demo window and debug tools |
-| `imgui_debug.luau` | 4.46 MB | the same plus `ImGui.ShowDemoWindow()`, the Metrics/Debugger and the other debug tools |
-| `docking.luau` | 3.55 MB | Dear ImGui's docking branch |
-| `docking_debug.luau` | 5.07 MB | the docking branch plus the demo window and debug tools |
-| `ide.luau` | 2.5 MB | addon: `ImGui.TextEditor`, a code editor |
-| `implot.luau` | 4.16 MB | addon: `ImGui.ImPlot`, interactive plots |
-| `imguizmo.luau` | 0.5 MB | addon: `ImGui.ImGuizmo`, 3D handles |
-| `imnodes.luau` | 0.4 MB | addon: `ImGui.ImNodes`, a node editor |
-| `markdown.luau` | 0.1 MB | addon: `ImGui.Markdown` |
-| `notify.luau` | 0.1 MB | addon: toast notifications |
+| `imgui.luau` | 2.85 MB | Dear ImGui widgets |
+| `imgui_debug.luau` | 3.99 MB | Widgets, demo window and debug tools |
+| `docking.luau` | 3.28 MB | Dear ImGui's docking branch |
+| `docking_debug.luau` | 4.49 MB | Docking, demo window and debug tools |
+| `ide.luau` | 1.69 MB | `ImGui.TextEditor`, a code editor |
+| `implot.luau` | 2.60 MB | `ImGui.ImPlot`, interactive plots |
+| `imguizmo.luau` | 0.51 MB | `ImGui.ImGuizmo`, 3D handles |
+| `imnodes.luau` | 0.27 MB | `ImGui.ImNodes`, a node editor |
+| `markdown.luau` | 0.06 MB | `ImGui.Markdown` |
+| `notify.luau` | 0.07 MB | Toast notifications |
 
 Every file loads the same way; change the name at the end of the URL, e.g. `https://github.com/lithium1on/imgui-roblox/releases/latest/download/docking.luau`.
 
@@ -157,8 +157,29 @@ python build.py         # builds the four bundles and the six addons into dist/
 python build.py test    # runs the headless tests against every bundle
 ```
 
-`python build.py --help` lists the rest (`python build.py docking` for one bundle, `bench`, `toolchain`, `clean`,
-`--opt -Oz` for smaller bundles). Step-by-step instructions and troubleshooting: [Building & internals](../../wiki/Building-and-Internals).
+The core bundles use Emscripten's `-Os` by default. Use `python build.py --opt=-O2` to favor runtime speed or
+`python build.py --opt=-Oz` for the smallest output. The default build compacts the code below the bundle header onto
+one line. Use `python build.py --no-minify` to keep Spider's names and the multiline layout for debugging.
+
+Each addon download supports both the master and docking cores. The default build stores identical translated
+code once, with branch-specific imports, layouts, and state selected when the addon loads.
+
+`python build.py --help` lists the other commands. For example, `python build.py docking` builds just the docking bundle.
+See [Building & internals](../../wiki/Building-and-Internals) for setup and troubleshooting.
+
+### Updating dependencies
+
+Change `IMGUI_VERSION` near the top of [`build.py`](build.py) and set `DEAR_BINDINGS_VERSION` to the matching metadata
+release for both the main and docking builds. The usual tag names are derived from those two pins. Use `DOCKING_OVERRIDES`
+if upstream publishes a docking commit or binding asset under a different name. The same pin supplies the bundle headers
+and the runtime and addon version checks.
+
+Run `python build.py setup`, `python build.py` and `python build.py test`. Setup downloads missing pins into versioned
+directories, so version changes work with an existing checkout and downloaded toolchains are reused. The other toolchain
+and addon pins are in the same section of `build.py`.
+
+The build reuses generated bindings, native modules, translations, and bundles while their inputs match. Luau runtime
+and renderer edits only rebuild the bundle files. Run `python build.py clean` to rebuild all generated files.
 
 ## Repository layout
 

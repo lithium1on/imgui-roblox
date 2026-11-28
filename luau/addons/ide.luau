@@ -13,7 +13,8 @@
 
 local Modules = ...
 
-local sformat, ssub, tconcat, tclear, tfind = string.format, string.sub, table.concat, table.clear, table.find
+local sformat = string.format
+local tconcat, tclear, tfind = table.concat, table.clear, table.find
 local floor = math.floor
 local bor, lshift = bit32.bor, bit32.lshift
 local readstring, readi32, writestring, writeu8 = buffer.readstring, buffer.readi32, buffer.writestring, buffer.writeu8
@@ -69,8 +70,6 @@ local ScrollAlignments = { Top = 0, Middle = 1, Bottom = 2 }
 
 local IDE = {
 	Name = "IDE",
-	Protocol = 1, -- the runtime's addon interface
-	ImGuiVersion = "1.92.9b",
 	Modules = Modules,
 	Languages = table.clone(EditorLanguages),
 	Colors = table.clone(EditorColors),

@@ -1,7 +1,8 @@
 -- Benchmark: Dear ImGui's demo window with most sections open, plus the Metrics window and the Style Editor, on a tall
--- display so most of it is laid out and drawn. Deterministic (no input), so bundles and Luau optimization levels can be
--- compared back to back: LUAU_FLAGS=-O1 TAG=_o1 tests/harness/run.sh tests/harness/bench.luau
+-- display so most of it is laid out and drawn. Run with python build.py bench to compare debug bundles.
 local ImGui = ImGuiBundle
+assert(type(ImGui.ShowDemoWindow) == "function" and type(ImGui.ShowMetricsWindow) == "function", "bench needs a debug bundle")
+local DEMO_TITLE = "Dear ImGui Demo"
 local W, H = 1600, 2400
 local FRAMES = 120
 
@@ -37,7 +38,7 @@ ImGui.OnFrame(function()
 	ImGui.SetNextWindowSize(Vector2.new(820, H), ImGui.Cond.Always)
 	if not opened then
 		opened = true
-		ImGui.Begin("Dear ImGui Demo")
+		ImGui.Begin(DEMO_TITLE)
 		local storage = ImGui.GetStateStorage()
 		for _, label in sections do
 			storage:SetInt(ImGui.GetID(label), 1)
@@ -62,6 +63,14 @@ for _ = 1, 5 do
 	table.clear(DrawCalls)
 	ImGui.Step(1 / 60, W, H)
 end
+local demoDrawn = false
+for _, call in DrawCalls do
+	if call[1] == "text" and call[10] == DEMO_TITLE then
+		demoDrawn = true
+		break
+	end
+end
+assert(demoDrawn, "bench needs a debug bundle with a working demo window")
 
 local total, newFrame, callbacks, render, draw = {}, {}, {}, {}, {}
 for i = 1, FRAMES do

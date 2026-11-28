@@ -132,10 +132,32 @@ frame()
 check("A alone: its frame loop draws", seenA.frames == 2 and drawnText("from script A"))
 pinned = false
 
+local sharedCallbackRuns = 0
+local function countSharedCallback()
+	sharedCallbackRuns += 1
+end
+local keep = A.OnFrame(countSharedCallback)
+local disconnect = A.OnFrame(countSharedCallback)
+
 -- Script B: dark theme, 16 px Monospace, its own copy of the IDE addon and an editor
 local seenB = { frames = 0 }
 local warningsBefore = warnings
+if expected == "move" then
+	local brokenAddon = table.clone(IDEB)
+	brokenAddon.Name = "Broken test addon"
+	brokenAddon.Modules = {}
+	local ok, err = pcall(B.Init, options({ Addons = brokenAddon }))
+	check("move: a missing addon module rejects the incoming script", not ok and tostring(err):find(brokenAddon.Name, 1, true) ~= nil)
+	check("move: a failed initialization leaves the original host and editor alive",
+		not B.IsInitialized() and A.IsInitialized() and A.GetShareInfo().Build == ShareBuildA
+			and #paintCallbacks == 1 and editorA:IsValid() and editorA:GetText() == "print('from A')\nreturn 1")
+	frame()
+	check("move: the original host still draws after the failed initialization", drawnText("from script A"))
+end
+sharedCallbackRuns = 0
 B.Init(options({ Theme = "Dark", FontSize = 16, Font = "Monospace", Addons = IDEB }))
+disconnect:Disconnect()
+disconnect:Disconnect()
 local editorB = B.TextEditor.new()
 editorB:SetText("from B")
 local callbackB = function(ImGui)
@@ -155,6 +177,8 @@ seenA.frames = 0
 frame()
 frame()
 frame()
+check("A's original connection still controls its own registration after B initializes", sharedCallbackRuns == 3)
+keep:Disconnect()
 
 local infoA, infoB = A.GetShareInfo(), B.GetShareInfo()
 realPrint(string.format("A: %s %s %d scripts, B: %s %s %d scripts", infoA.Role, tostring(infoA.Build), infoA.Scripts,
@@ -243,12 +267,40 @@ A.Shutdown()
 B.Shutdown()
 
 -- Share = false: two contexts
-A.Init(options({ Share = false }))
-B.Init(options({ Share = false }))
+local addons = { IDE, ImGuiAddons.implot, ImGuiAddons.imguizmo, ImGuiAddons.imnodes, ImGuiAddons.markdown, ImGuiAddons.notify }
+local privateOptions = options({ Share = false, Addons = addons })
+A.Init(privateOptions)
+B.Init(privateOptions)
 check("Share = false: two private contexts", A.GetShareInfo().Role == "private" and B.GetShareInfo().Role == "private"
 	and #paintCallbacks == 2)
+local privateEditor = A.TextEditor.new()
+privateEditor:SetText("Private editor")
+A.InsertNotification("Info", "A's notification")
+B.InsertNotification("Info", "B's first notification")
+B.InsertNotification("Info", "B's second notification")
+check("the same addon descriptors maintain separate native state in private contexts",
+	privateEditor:GetText() == "Private editor" and A.GetNotificationCount() == 1 and B.GetNotificationCount() == 2)
 A.Shutdown()
+check("shutting down one private context leaves the other's addon state intact", B.GetNotificationCount() == 2)
 B.Shutdown()
 check("Share = false: both shut down", #paintCallbacks == 0)
+
+-- An explicit renderer must still be honored while another renderer hosts a shared context.
+local runFrames = 0
+game = { GetService = function(_, name)
+	if name == "RunService" then
+		return { RenderStepped = { Connect = function()
+			runFrames += 1
+			return { Disconnect = function() runFrames -= 1 end }
+		end } }
+	end
+end }
+A.Init(options({}))
+B.Init(options({ RenderMode = "Drawing", Drawing = MockDrawing }))
+check("Different render modes get separate contexts", A.RenderMode == "DrawingImmediate" and B.RenderMode == "Drawing"
+	and A.GetShareInfo().Scripts == 1 and B.GetShareInfo().Scripts == 1 and #paintCallbacks == 1 and runFrames == 1)
+A.Shutdown()
+B.Shutdown()
+check("Both render loops disconnect", #paintCallbacks == 0 and runFrames == 0)
 
 realPrint(string.format("RESULT %d failure(s)", failures))

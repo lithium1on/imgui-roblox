@@ -2,7 +2,7 @@
 -- Turns the draw table produced by rbx_render() (src/imgui_rbx.cpp) into primitives for one of three render modes:
 --   DrawingImmediate  Potassium's immediate-mode drawing, called from a DrawingImmediate.GetPaint event
 --   Drawing           the UNC Drawing library: retained objects, pooled and updated in place every frame
---   Cesium            real Roblox UI instances (Frame, TextLabel, UICorner, UIGradient) in a ScreenGui; works in Studio
+--   Studio            real Roblox UI instances (Frame, TextLabel, UICorner, UIGradient) in a ScreenGui; works in Studio
 -- The bundle runs this chunk once; runtime.luau receives the returned table.
 
 local band, bor, rshift, lshift = bit32.band, bit32.bor, bit32.rshift, bit32.lshift
@@ -18,11 +18,11 @@ local Renderer = {}
 -- Modes and fonts
 --------------------------------------------------------------------------------
 
--- The name of the Roblox UI instance mode, as RenderMode and as the ImGui table that configures it (ImGui.Cesium.Parent)
-local INSTANCE_MODE = "Cesium"
+-- The name of the Roblox UI instance mode, as RenderMode and as the ImGui table that configures it (ImGui.Studio.Parent)
+local INSTANCE_MODE = "Studio"
 Renderer.InstanceMode = INSTANCE_MODE
 
-local ModeNames = { auto = "Auto", drawingimmediate = "DrawingImmediate", drawing = "Drawing", [slower(INSTANCE_MODE)] = INSTANCE_MODE }
+local ModeNames = { auto = "Auto", drawingimmediate = "DrawingImmediate", drawing = "Drawing", studio = INSTANCE_MODE }
 
 function Renderer.NormalizeMode(value)
 	if value == nil then
@@ -39,7 +39,21 @@ end
 Renderer.FontIndices = { UI = 0, System = 1, Plex = 2, Monospace = 3 }
 
 -- Roblox fonts closest to the Drawing fonts, to measure text when the drawing library cannot
-local MeasureFontNames = { [0] = "BuilderSans", [1] = "Arial", [2] = "SourceSans", [3] = "RobotoMono" }
+local FontIndices = Renderer.FontIndices
+local MeasureFontNames = {
+	[FontIndices.UI] = "BuilderSans",
+	[FontIndices.System] = "Arial",
+	[FontIndices.Plex] = "SourceSans",
+	[FontIndices.Monospace] = "RobotoMono",
+}
+
+local function RobloxFont(font)
+	return if type(font) == "number" then Enum.Font[MeasureFontNames[font] or MeasureFontNames[FontIndices.Monospace]] else font
+end
+
+local function StudioTextSize(size)
+	return min(100, max(1, floor(size + 0.5)))
+end
 
 -- Returns the value a render mode draws text with: a Drawing font index (custom renderers accept any value).
 function Renderer.ResolveFont(mode, value)
@@ -83,11 +97,10 @@ function Renderer.CreateGlyphMeasurer(mode, options, fontSlots)
 		fallbackName = "TextService"
 		local roundSize = mode == INSTANCE_MODE -- TextLabel.TextSize is a whole number between 1 and 100
 		fallbackText = function(font, size, text)
-			local robloxFont = if type(font) == "number" then Enum.Font[MeasureFontNames[font] or "RobotoMono"] else font
 			if roundSize then
-				size = min(100, max(1, floor(size + 0.5)))
+				size = StudioTextSize(size)
 			end
-			return TextService:GetTextSize(text, size, robloxFont, bounds).X
+			return TextService:GetTextSize(text, size, RobloxFont(font), bounds).X
 		end
 	else
 		fallbackName = "Estimate"
@@ -132,41 +145,43 @@ function Renderer.CreateGlyphMeasurer(mode, options, fontSlots)
 		measureText, source = fallbackText, fallbackName
 	end
 
+	local function SampleAdvance(measure, font, size, codepoint)
+		local bars = measure(font, size, "||")
+		return (measure(font, size, "|" .. srep(utf8char(codepoint), 32) .. "|") - bars) / 32
+	end
+
 	local function AdvanceOf(measure, font, size, codepoint)
-		local ok, result = pcall(function()
-			local bars = measure(font, size, "||")
-			return (measure(font, size, "|" .. srep(utf8char(codepoint), 32) .. "|") - bars) / 32
-		end)
+		local ok, result = pcall(SampleAdvance, measure, font, size, codepoint)
 		if ok and type(result) == "number" and result == result and result > 0 then
 			return result
 		end
 		return nil
 	end
 
-	local cache = {} -- key -> codepoint -> advance
-	local entries = {} -- key -> { Slot, Size, Scale, Verified, Attempts, Ratio }
+	local entries = {} -- font slot -> quantized size -> metrics and glyph advances
 	local queue = {} -- entries waiting for a probe
 	local measured = {} -- source name -> glyphs measured with it
 
-	local function KeyOf(slot, size)
-		return slot * 1048576 + floor(size * 64 + 0.5)
+	local function SizeKey(size)
+		return floor(size * 64 + 0.5)
 	end
 
 	local function measureGlyph(slot, size, codepoint)
-		local key = KeyOf(slot, size)
-		local sizeCache = cache[key]
-		if sizeCache == nil then
-			sizeCache = {}
-			cache[key] = sizeCache
-			if entries[key] == nil then
-				local entry = { Slot = slot, Size = size, Scale = 1, Verified = trusted, Attempts = 0 }
-				entries[key] = entry
-				if not trusted and hasDrawing then
-					queue[#queue + 1] = entry
-				end
+		local sizes = entries[slot]
+		if sizes == nil then
+			sizes = {}
+			entries[slot] = sizes
+		end
+		local key = SizeKey(size)
+		local entry = sizes[key]
+		if entry == nil then
+			entry = { Slot = slot, Size = size, Scale = 1, Verified = trusted, Attempts = 0, Advances = {} }
+			sizes[key] = entry
+			if not trusted and hasDrawing then
+				queue[#queue + 1] = entry
 			end
 		end
-		local advance = sizeCache[codepoint]
+		local advance = entry.Advances[codepoint]
 		if advance == nil then
 			if codepoint < 32 then
 				advance = -1 -- control characters: let Dear ImGui use its fallbacks
@@ -183,9 +198,9 @@ function Renderer.CreateGlyphMeasurer(mode, options, fontSlots)
 					advance = size * 0.5
 				end
 				measured[name] = (measured[name] or 0) + 1
-				advance *= entries[key].Scale
+				advance *= entry.Scale
 			end
-			sizeCache[codepoint] = advance
+			entry.Advances[codepoint] = advance
 		end
 		return advance
 	end
@@ -211,10 +226,10 @@ function Renderer.CreateGlyphMeasurer(mode, options, fontSlots)
 	end
 
 	function metrics.Step()
-		frame += 1
 		if trusted or not hasDrawing then
 			return false
 		end
+		frame += 1
 		if probing == nil then
 			local entry = table.remove(queue, 1)
 			if entry == nil then
@@ -260,7 +275,7 @@ function Renderer.CreateGlyphMeasurer(mode, options, fontSlots)
 			return false
 		end
 		entry.Scale *= ratio
-		cache[KeyOf(entry.Slot, entry.Size)] = nil
+		tclear(entry.Advances)
 		if entry.Attempts < PROBE_ATTEMPTS then
 			queue[#queue + 1] = entry -- check the corrected advances too
 		end
@@ -271,17 +286,20 @@ function Renderer.CreateGlyphMeasurer(mode, options, fontSlots)
 		if trusted then
 			return true
 		end
-		local entry = entries[KeyOf(slot, size)]
+		local sizes = entries[slot]
+		local entry = sizes and sizes[SizeKey(size)]
 		return entry ~= nil and entry.Verified
 	end
 
 	function metrics.Info()
 		local fonts = {}
-		for _, entry in entries do
-			fonts[#fonts + 1] = {
-				Slot = entry.Slot, Font = fontSlots[entry.Slot], Size = entry.Size, Scale = entry.Scale,
-				Verified = entry.Verified, Attempts = entry.Attempts, Ratio = entry.Ratio,
-			}
+		for slot, sizes in entries do
+			for _, entry in sizes do
+				fonts[#fonts + 1] = {
+					Slot = slot, Font = fontSlots[slot], Size = entry.Size, Scale = entry.Scale,
+					Verified = entry.Verified, Attempts = entry.Attempts, Ratio = entry.Ratio,
+				}
+			end
 		end
 		table.sort(fonts, function(a, b)
 			return if a.Slot ~= b.Slot then a.Slot < b.Slot else a.Size < b.Size
@@ -396,7 +414,7 @@ function Renderer.CreateWalker(backend, measureGlyph, options, metrics)
 
 	local charCache = {}
 	local runChars = table.create(256)
-	local runActive, runInk = false, false
+	local runActive = false
 	local runX, runY, runSize, runSlot, runCol, runNextX, runLen = 0, 0, 0, 0, 0, 0, 0
 	local clipX0, clipY0, clipX1, clipY1 = 0, 0, 0, 0
 
@@ -408,11 +426,9 @@ function Renderer.CreateWalker(backend, measureGlyph, options, metrics)
 			return
 		end
 		runActive = false
-		if runInk then
-			local alpha = rshift(runCol, 24) * alphaScale
-			if alpha > 0 then
-				drawText(runX, runY, runSlot, runSize, band(runCol, 0xFFFFFF), alpha, tconcat(runChars, "", 1, runLen), runNextX - runX, clipX0, clipY0, clipX1, clipY1)
-			end
+		local alpha = rshift(runCol, 24) * alphaScale
+		if alpha > 0 then
+			drawText(runX, runY, runSlot, runSize, band(runCol, 0xFFFFFF), alpha, tconcat(runChars, "", 1, runLen), runNextX - runX, clipX0, clipY0, clipX1, clipY1)
 		end
 	end
 
@@ -444,7 +460,7 @@ function Renderer.CreateWalker(backend, measureGlyph, options, metrics)
 			if codepoint == 32 then
 				return
 			end
-			runActive, runInk = true, false
+			runActive = true
 			runX, runY, runSize, runSlot, runCol, runLen = x, y, h, slot, col, 0
 		end
 		local ch = charCache[codepoint]
@@ -454,9 +470,6 @@ function Renderer.CreateWalker(backend, measureGlyph, options, metrics)
 		end
 		runLen += 1
 		runChars[runLen] = ch
-		if codepoint ~= 32 then
-			runInk = true
-		end
 		runNextX = x + w
 	end
 
@@ -849,11 +862,11 @@ function Renderer.CreateWalker(backend, measureGlyph, options, metrics)
 					end
 					local n, last = 3, ic
 					while j + 3 <= elemCount do
-						local jp = idxBase + j * 2
-						if readu16(mem, jp) ~= ia or readu16(mem, jp + 2) ~= last then
+						local nextIndex = idxBase + j * 2
+						if readu16(mem, nextIndex) ~= ia or readu16(mem, nextIndex + 2) ~= last then
 							break
 						end
-						local id = readu16(mem, jp + 4)
+						local id = readu16(mem, nextIndex + 4)
 						local pd = vtxBase + id * 20
 						n += 1
 						px[n], py[n] = readf32(mem, pd), readf32(mem, pd + 4)
@@ -1147,18 +1160,27 @@ function Renderer.Drawing(lib, fontSlots, options)
 end
 
 --------------------------------------------------------------------------------
--- Cesium (Roblox UI instances)
+-- Studio (Roblox UI instances)
 --------------------------------------------------------------------------------
--- Every primitive is a slot: a Frame whose ZIndex is its place in the draw order, so frames that draw the same things
--- write nothing. A slot becomes a rectangle, a rounded rectangle or circle (UICorner), a gradient (UIGradient), half of
--- a rotated rectangle (a triangle: a UIGradient with a hard edge masks the other half) or a clipping container with a
--- TextLabel or a shape inside. Positions and sizes are scales of the parent's pixel size, because UDim offsets are whole
--- numbers and Dear ImGui's coordinates are not.
+-- Each primitive type has a pool of Frames. A frame keeps its children, anchor and clipping role when the draw order
+-- changes. Reusing a visible text container as a rotated or masked shape can briefly show its old children under the
+-- new transform. Positions and sizes use scales of the parent's pixel size to keep subpixel coordinates.
 
 local WHITE = 0xFFFFFF
 
--- Where the ScreenGui goes when ImGui.Cesium.Parent is not set: somewhere game scripts cannot see, if there is such a place
-function Renderer.DefaultParent()
+local function TryParent(object, parent)
+	if parent == nil then
+		return false
+	end
+	-- Roblox can leave the object unparented when the script cannot use the requested container.
+	pcall(function()
+		object.Parent = parent
+	end)
+	return object.Parent == parent
+end
+
+-- The Studio overlay and input GUI prefer protected containers when the host provides one.
+function Renderer.AttachToDefaultParent(object)
 	local candidates = {
 		function()
 			return gethui()
@@ -1170,34 +1192,23 @@ function Renderer.DefaultParent()
 			return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 		end,
 	}
-	local probe = Instance.new("Folder")
 	for _, candidate in candidates do
 		local ok, parent = pcall(candidate)
-		if ok and parent ~= nil then
-			-- Assigning a parent a script may not use does not error: the instance just stays unparented
-			pcall(function()
-				probe.Parent = parent
-			end)
-			local accepted = probe.Parent == parent
-			probe:Destroy()
-			if accepted then
-				return parent
-			end
-			probe = Instance.new("Folder")
+		if ok and TryParent(object, parent) then
+			return true
 		end
 	end
-	probe:Destroy()
-	return nil
+	return false
 end
 
-function Renderer.Cesium(fontSlots, options, requestedParent)
+function Renderer.Studio(fontSlots, options, requestedParent)
 	local new = Instance.new
 	local Color = CreateColorCache()
 	local UD2, UD = UDim2.new, UDim.new
 	local V2 = Vector2.new
-	local HALF, ZERO = V2(0.5, 0.5), V2(0, 0)
+	local HALF = V2(0.5, 0.5)
+	local FILL_PARENT = UD2(1, 0, 1, 0)
 	local atan2, deg = math.atan2, math.deg
-	local ZERO_UDIM = UD(0, 0)
 
 	-- The edge of a right triangle: opaque up to the middle of the gradient, transparent after it
 	local MASK = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(0.501, 1), NumberSequenceKeypoint.new(1, 1) })
@@ -1221,15 +1232,9 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 
 	local function Attach(parent)
 		if parent == nil then
-			parent = Renderer.DefaultParent()
+			return Renderer.AttachToDefaultParent(gui)
 		end
-		if parent == nil then
-			return false
-		end
-		pcall(function()
-			gui.Parent = parent
-		end)
-		return gui.Parent == parent
+		return TryParent(gui, parent)
 	end
 
 	if not Attach(requestedParent) then
@@ -1259,6 +1264,7 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 	end
 
 	local W, H = 0, 0 -- pixel size of the ScreenGui this frame
+	local layoutChanged = false
 
 	function backend.GetDisplaySize()
 		local size = gui.AbsoluteSize
@@ -1266,14 +1272,6 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 			return size.X, size.Y
 		end
 		return nil
-	end
-
-	local function FontOf(slot)
-		local font = fontSlots[slot]
-		if type(font) == "number" then
-			return Enum.Font[MeasureFontNames[font] or "RobotoMono"]
-		end
-		return font
 	end
 
 	---------------------------------------------------------------------------
@@ -1284,51 +1282,33 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 		frame.BorderSizePixel = 0
 		frame.BackgroundTransparency = 1
 		frame.Active = false
-		return { f = frame, trans = 1, rot = 0, anch = false }
+		return { f = frame, trans = 1, rot = 0 }
 	end
 
 	-- Plain placement: (x, y, w, h) in pixels inside a parent of bw x bh pixels
 	local function Place(n, x, y, w, h, bw, bh)
 		local f = n.f
-		if n.anch then
-			f.AnchorPoint = ZERO
-			n.anch = false
-		end
-		if n.rot ~= 0 then
-			f.Rotation = 0
-			n.rot = 0
-		end
 		if n.x ~= x or n.y ~= y or n.bw ~= bw or n.bh ~= bh then
 			f.Position = UD2(x / bw, 0, y / bh, 0)
 			n.x, n.y = x, y
+			layoutChanged = true
 		end
 		if n.w ~= w or n.h ~= h or n.bw ~= bw or n.bh ~= bh then
 			f.Size = UD2(w / bw, 0, h / bh, 0)
 			n.w, n.h = w, h
+			layoutChanged = true
 		end
 		n.bw, n.bh = bw, bh
 	end
 
 	-- Placement of a rectangle w x h turned by `rot` degrees around its center (cx, cy)
 	local function PlaceRotated(n, cx, cy, w, h, rot, bw, bh)
-		local f = n.f
-		if not n.anch then
-			f.AnchorPoint = HALF
-			n.anch = true
-		end
-		if n.x ~= cx or n.y ~= cy or n.bw ~= bw or n.bh ~= bh then
-			f.Position = UD2(cx / bw, 0, cy / bh, 0)
-			n.x, n.y = cx, cy
-		end
-		if n.w ~= w or n.h ~= h or n.bw ~= bw or n.bh ~= bh then
-			f.Size = UD2(w / bw, 0, h / bh, 0)
-			n.w, n.h = w, h
-		end
+		Place(n, cx, cy, w, h, bw, bh)
 		if n.rot ~= rot then
-			f.Rotation = rot
+			n.f.Rotation = rot
 			n.rot = rot
+			layoutChanged = true
 		end
-		n.bw, n.bh = bw, bh
 	end
 
 	local function Fill(n, rgb, alpha)
@@ -1343,64 +1323,34 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 		end
 	end
 
-	local function NoFill(n)
-		if n.trans ~= 1 then
-			n.f.BackgroundTransparency = 1
-			n.trans = 1
-		end
-	end
-
 	local function Corner(n, r)
-		if r <= 0 then
-			if n.cr ~= nil and n.cr ~= 0 then
-				n.corner.CornerRadius = ZERO_UDIM
-				n.cr = 0
-			end
-			return
-		end
-		n.fc = true
-		if n.corner == nil then
+		if n.corner == nil and r > 0 then
 			n.corner = new("UICorner")
 			n.corner.Parent = n.f
 		end
-		if n.cr ~= r then
+		if n.corner ~= nil and n.cr ~= r then
 			n.corner.CornerRadius = UD(0, r)
 			n.cr = r
 		end
 	end
 
-	local function GradientOff(n)
-		if n.gmode ~= nil then
-			n.gradient.Enabled = false
-			n.gmode = nil
-		end
-	end
-
-	local function GradientBegin(n, mode)
-		n.fg = true
+	local function Gradient(n, mask)
 		local gradient = n.gradient
 		if gradient == nil then
 			gradient = new("UIGradient")
-			gradient.Parent = n.f
-			n.gradient = gradient
-		end
-		if n.gmode ~= mode then
-			if n.gmode == nil then
-				gradient.Enabled = true
-			end
-			n.gmode = mode
-			n.grot, n.gc0, n.ga0, n.gc1, n.ga1 = nil, nil, nil, nil, nil
-			if mode == "mask" then
+			if mask then
 				gradient.Color = WHITE_SEQUENCE
 				gradient.Transparency = MASK
 			end
+			gradient.Parent = n.f
+			n.gradient = gradient
 		end
 		return gradient
 	end
 
 	-- Right triangle mask: the frame shows the part of itself before the middle of a gradient turned by `rot`
 	local function Mask(n, rot)
-		local gradient = GradientBegin(n, "mask")
+		local gradient = Gradient(n, true)
 		if n.grot ~= rot then
 			gradient.Rotation = rot
 			n.grot = rot
@@ -1409,7 +1359,7 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 
 	-- Two colors with their opacities along `rot` (0: left to right, 90: top to bottom)
 	local function Linear(n, rot, c0, a0, c1, a1)
-		local gradient = GradientBegin(n, "linear")
+		local gradient = Gradient(n, false)
 		if n.grot ~= rot then
 			gradient.Rotation = rot
 			n.grot = rot
@@ -1425,95 +1375,73 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 	end
 
 	---------------------------------------------------------------------------
-	-- Slots, in draw order
+	-- Slots grouped by primitive type, with a shared draw order
 	---------------------------------------------------------------------------
 
-	local slots, used = {}, 0
+	local pools, drawOrder = {}, {}
 
-	local function Take()
-		used += 1
-		local slot = slots[used]
+	local function Take(kind)
+		local pool = pools[kind]
+		if pool == nil then
+			pool = { used = 0, visible = 0 }
+			pools[kind] = pool
+		end
+		pool.used += 1
+		local slot = pool[pool.used]
 		if slot == nil then
 			local frame = new("Frame")
-			frame.ZIndex = used
 			frame.Visible = false
-			slot = { root = NewNode(frame), visible = false, clips = false }
+			if kind == "triangle" or kind == "stroke" then
+				frame.AnchorPoint = HALF
+			elseif kind == "clippedShape" or kind == "clippedText" then
+				frame.ClipsDescendants = true
+			end
+			slot = { root = NewNode(frame) }
 			frame.Parent = gui
-			slots[used] = slot
+			pool[pool.used] = slot
 		end
-		if not slot.visible then
-			slot.root.f.Visible = true
-			slot.visible = true
-		end
+		drawOrder[#drawOrder + 1] = slot
 		return slot
 	end
 
-	-- What an earlier use gave a slot stays until the new use is done and did not ask for it again: a slot that draws the
-	-- same thing every frame writes nothing
-	local function Reset(slot)
-		slot.root.fc, slot.root.fg = false, false
-		slot.fClip, slot.fBody, slot.fLabel = false, false, false
-	end
-
-	local function Finish(slot)
-		local root = slot.root
-		if not root.fc and root.cr ~= nil and root.cr ~= 0 then
-			Corner(root, 0)
-		end
-		if not root.fg then
-			GradientOff(root)
-		end
-		if not slot.fClip and slot.clips then
-			root.f.ClipsDescendants = false
-			slot.clips = false
-		end
-		if not slot.fBody and slot.bodyVisible then
-			slot.body.f.Visible = false
-			slot.bodyVisible = false
-		end
-		if not slot.fLabel and slot.labelVisible then
-			slot.label.Visible = false
-			slot.labelVisible = false
-		end
-	end
-
-	local function Clip(slot)
-		slot.fClip = true
-		if not slot.clips then
-			slot.root.f.ClipsDescendants = true
-			slot.clips = true
-		end
-	end
-
-	local function Body(slot)
-		slot.fBody = true
-		local body = slot.body
-		if body == nil then
-			local frame = new("Frame")
-			frame.Parent = slot.root.f
-			body = NewNode(frame)
-			slot.body = body
-		end
-		if not slot.bodyVisible then
-			body.f.Visible = true
-			slot.bodyVisible = true
-		end
-		return body
-	end
-
 	function backend.BeginFrame()
-		used = 0
+		tclear(drawOrder)
+		for _, pool in pools do
+			pool.used = 0
+		end
 		local size = gui.AbsoluteSize
 		W, H = max(size.X, 1), max(size.Y, 1)
 	end
 
 	function backend.EndFrame()
-		for i = used + 1, #slots do
-			local slot = slots[i]
-			if slot.visible then
+		for _, pool in pools do
+			for i = pool.used + 1, pool.visible do
+				local slot = pool[i]
 				slot.root.f.Visible = false
 				slot.visible = false
+				layoutChanged = true
 			end
+			pool.visible = pool.used
+		end
+		-- Reveal new and returning slots after their geometry, clipping and children have been configured.
+		for i, slot in drawOrder do
+			local frame = slot.root.f
+			if slot.zIndex ~= i then
+				frame.ZIndex = i
+				slot.zIndex = i
+				layoutChanged = true
+			end
+			if not slot.visible then
+				frame.Visible = true
+				slot.visible = true
+				layoutChanged = true
+			end
+		end
+		-- Roblox can defer layout and paint the new appearance over the previous frame's geometry.
+		-- Reading the ScreenGui's computed position settles its layout after all drawing changes.
+		if layoutChanged then
+			local _ = gui.AbsolutePosition
+			layoutChanged = false
 		end
 	end
 
@@ -1521,8 +1449,8 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 		pcall(function()
 			gui:Destroy()
 		end)
-		tclear(slots)
-		used = 0
+		tclear(drawOrder)
+		tclear(pools)
 	end
 
 	---------------------------------------------------------------------------
@@ -1530,12 +1458,9 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 	---------------------------------------------------------------------------
 
 	function backend.Rect(x0, y0, x1, y1, rgb, alpha)
-		local slot = Take()
-		Reset(slot)
-		local root = slot.root
+		local root = Take("rect").root
 		Place(root, x0, y0, x1 - x0, y1 - y0, W, H)
 		Fill(root, rgb, alpha)
-		Finish(slot)
 	end
 
 	-- A rounded rectangle (bx, by, bw, bh, radius r) of which only the part inside the window v and the clip c is shown.
@@ -1545,24 +1470,25 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 		if x1 <= x0 or y1 <= y0 or alpha <= 0 then
 			return
 		end
-		local slot = Take()
-		Reset(slot)
-		local root = slot.root
 		if x0 == bx and y0 == by and x1 == bx + bw and y1 == by + bh then
+			local root = Take("shape").root
 			Place(root, bx, by, bw, bh, W, H)
 			Fill(root, rgb, alpha)
 			Corner(root, r)
 		else
+			local slot = Take("clippedShape")
 			local cw, ch = x1 - x0, y1 - y0
-			Place(root, x0, y0, cw, ch, W, H)
-			NoFill(root)
-			Clip(slot)
-			local body = Body(slot)
+			Place(slot.root, x0, y0, cw, ch, W, H)
+			local body = slot.body
+			if body == nil then
+				body = NewNode(new("Frame"))
+				body.f.Parent = slot.root.f
+				slot.body = body
+			end
 			Place(body, bx - x0, by - y0, bw, bh, cw, ch)
 			Fill(body, rgb, alpha)
 			Corner(body, r)
 		end
-		Finish(slot)
 	end
 
 	function backend.Circle(cx, cy, r, rgb, alpha, cx0, cy0, cx1, cy1)
@@ -1625,13 +1551,10 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 		else
 			return false
 		end
-		local slot = Take()
-		Reset(slot)
-		local root = slot.root
+		local root = Take("gradient").root
 		Place(root, x0, y0, x1 - x0, y1 - y0, W, H)
 		Fill(root, WHITE, 1)
 		Linear(root, rot, band(ca, WHITE), rshift(ca, 24) * alphaScale, band(cb, WHITE), rshift(cb, 24) * alphaScale)
-		Finish(slot)
 		return true
 	end
 
@@ -1644,13 +1567,10 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 		if (ux - px) * (vy - py) - (uy - py) * (vx - px) < 0 then
 			ux, uy, vx, vy, a, b = vx, vy, ux, uy, b, a -- the frame's x axis must turn clockwise into its y axis
 		end
-		local slot = Take()
-		Reset(slot)
-		local root = slot.root
+		local root = Take("triangle").root
 		PlaceRotated(root, (ux + vx) * 0.5, (uy + vy) * 0.5, a, b, deg(atan2(uy - py, ux - px)), W, H)
 		Fill(root, rgb, alpha)
 		Mask(root, deg(atan2(a, b))) -- perpendicular to the hypotenuse, pointing away from the right angle
-		Finish(slot)
 	end
 
 	-- Any triangle is two right triangles: split it along the height onto its longest side
@@ -1689,12 +1609,9 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 			local ab, bc = sqrt(abx * abx + aby * aby), sqrt(bcx * bcx + bcy * bcy)
 			if ab > 0.01 and bc > 0.01 and abs((xs[3] - xs[4]) - abx) < 0.02 and abs((ys[3] - ys[4]) - aby) < 0.02
 				and abs(abx * bcx + aby * bcy) <= 0.005 * ab * bc then
-				local slot = Take()
-				Reset(slot)
-				local root = slot.root
+				local root = Take("stroke").root
 				PlaceRotated(root, (xs[1] + xs[3]) * 0.5, (ys[1] + ys[3]) * 0.5, ab, bc, deg(atan2(aby, abx)), W, H)
 				Fill(root, rgb, alpha)
-				Finish(slot)
 				return
 			end
 		end
@@ -1704,24 +1621,20 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 	end
 
 	function backend.Text(x, y, slotFont, size, rgb, alpha, text, width, cx0, cy0, cx1, cy1)
-		size = min(100, max(1, floor(size + 0.5)))
+		size = StudioTextSize(size)
 		local w = max(width, 1)
 		local x0, y0, x1, y1 = max(x, cx0), max(y, cy0), min(x + w, cx1), min(y + size, cy1)
 		if x1 <= x0 or y1 <= y0 then
 			return
 		end
-		local slot = Take()
-		Reset(slot)
+		local clipped = x0 ~= x or y0 ~= y or x1 ~= x + w or y1 ~= y + size
+		local slot = Take(if clipped then "clippedText" else "text")
 		local root = slot.root
 		local cw, ch = x1 - x0, y1 - y0
 		Place(root, x0, y0, cw, ch, W, H)
-		NoFill(root)
-		if x0 ~= x or y0 ~= y or x1 ~= x + w or y1 ~= y + size then
-			Clip(slot)
-		end
-		local label = slot.label
-		if label == nil then
-			label = new("TextLabel")
+		local state = slot.label
+		if state == nil then
+			local label = new("TextLabel")
 			label.BackgroundTransparency = 1
 			label.BorderSizePixel = 0
 			label.Active = false
@@ -1732,31 +1645,21 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 			label.TextScaled = false
 			label.AutoLocalize = false
 			label.TextStrokeTransparency = 1
+			if not clipped then
+				label.Size = FILL_PARENT
+			end
 			label.Parent = root.f
-			slot.label = label
-			slot.lstate = {}
+			state = { f = label }
+			slot.label = state
 		end
-		slot.fLabel = true
-		if not slot.labelVisible then
-			label.Visible = true
-			slot.labelVisible = true
+		if clipped then
+			-- Keep the full label in place while its container cuts off the portion outside the clip.
+			Place(state, x - x0, y - y0, w, size, cw, ch)
 		end
-		local state = slot.lstate
-		-- Placed inside the container, so a clipped text is cut by the container and not moved
-		local lx, ly, lw, lh = x - x0, y - y0, w, size
-		if state.x ~= lx or state.y ~= ly or state.bw ~= cw or state.bh ~= ch then
-			label.Position = UD2(lx / cw, 0, ly / ch, 0)
-			state.x, state.y = lx, ly
-		end
-		if state.w ~= lw or state.h ~= lh or state.bw ~= cw or state.bh ~= ch then
-			label.Size = UD2(lw / cw, 0, lh / ch, 0)
-			state.w, state.h = lw, lh
-		end
-		state.bw, state.bh = cw, ch
-		local font = FontOf(slotFont)
-		if state.font ~= font then
-			label.Font = font
-			state.font = font
+		local label = state.f
+		if state.fontSlot ~= slotFont then
+			label.Font = RobloxFont(fontSlots[slotFont])
+			state.fontSlot = slotFont
 		end
 		if state.size ~= size then
 			label.TextSize = size
@@ -1775,7 +1678,6 @@ function Renderer.Cesium(fontSlots, options, requestedParent)
 			label.Text = text
 			state.text = text
 		end
-		Finish(slot)
 	end
 
 	return backend

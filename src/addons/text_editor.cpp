@@ -22,7 +22,7 @@ struct Editor {
 const Language* Luau()
 {
     static const Language language = [] {
-        Language luau = *Language::Lua();
+        Language luau = *TextEditor::LookupLanguage("Lua");
         luau.name = "Luau";
         for (const char* word : { "continue", "export" })
             luau.keywords.insert(word);
@@ -38,25 +38,14 @@ const Language* Luau()
     return &language;
 }
 
-// Same order as EditorLanguages in runtime.luau
+// Same order as EditorLanguages in luau/addons/ide.luau, which starts at 1.
 const Language* LanguageById(int id)
 {
-    switch (id)
-    {
-    case 1: return Language::C();
-    case 2: return Language::Cpp();
-    case 3: return Language::Cs();
-    case 4: return Language::AngelScript();
-    case 5: return Language::Lua();
-    case 6: return Luau();
-    case 7: return Language::Python();
-    case 8: return Language::Glsl();
-    case 9: return Language::Hlsl();
-    case 10: return Language::Json();
-    case 11: return Language::Markdown();
-    case 12: return Language::Sql();
-    default: return nullptr;
-    }
+    static constexpr const char* names[] = { nullptr, "C", "C++", "C#", "AngelScript", "Lua", "Luau",
+                                             "Python", "GLSL", "HLSL", "JSON", "Markdown", "SQL" };
+    if (id <= 0 || id >= static_cast<int>(sizeof(names) / sizeof(names[0])))
+        return nullptr;
+    return id == 6 ? Luau() : TextEditor::LookupLanguage(names[id]);
 }
 
 const char* Result(Editor* e, std::string text)
@@ -188,7 +177,7 @@ RBX_EXPORT void rbx_te_set_option(Editor* e, int option, double value)
     case 17: t.SetLineFoldingEnabled(on); break;
     case 18: t.SetOverwriteEnabled(on); break;
     case 19: if (on) t.SetMiddleMousePanMode(); else t.SetMiddleMouseScrollMode(); break;
-    case 20: t.SetLineNumberLeftMargin(count); break;
+    case 20: t.SetLeftMargin(count); break;
     case 21: t.SetDecorationLeftMargin(count); break;
     case 22: t.SetTextLeftMargin(count); break;
     }
@@ -219,7 +208,7 @@ RBX_EXPORT double rbx_te_get_option(Editor* e, int option)
     case 17: return t.IsLineFoldingEnabled();
     case 18: return t.IsOverwriteEnabled();
     case 19: return t.IsMiddleMousePanMode();
-    case 20: return (double)t.GetLineNumberLeftMargin();
+    case 20: return (double)t.GetLeftMargin();
     case 21: return (double)t.GetDecorationLeftMargin();
     case 22: return (double)t.GetTextLeftMargin();
     }

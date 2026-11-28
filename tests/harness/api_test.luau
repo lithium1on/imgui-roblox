@@ -126,7 +126,7 @@ end
 step()
 step()
 
-check("GetVersion", ImGui.GetVersion() == "1.92.9b")
+check("GetVersion matches the bundle version", type(ImGui.Version) == "string" and ImGui.GetVersion() == ImGui.Version)
 check("CalcTextSize", (function()
 	local size = ImGui.CalcTextSize("abc")
 	return size.X == 21 and size.Y == 13

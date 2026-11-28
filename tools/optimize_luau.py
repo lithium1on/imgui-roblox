@@ -217,7 +217,7 @@ def main() -> None:
     )
     rewriter.counts["signed compare"] = equal + ordered + constant
 
-    pathlib.Path(sys.argv[2]).write_text(result, encoding="utf-8", newline="\n")
+    pathlib.Path(sys.argv[2]).write_bytes((result).encode("utf-8"))
     counts = ", ".join(f"{count} {name}" for name, count in rewriter.counts.items())
     print(f"optimize_luau: {counts} ({len(source) / 1e6:.2f} MB -> {len(result) / 1e6:.2f} MB)")
 

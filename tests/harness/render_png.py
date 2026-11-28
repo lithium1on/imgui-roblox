@@ -4,12 +4,12 @@
 usage: render_png.py run.out.txt out.png [x0,y0,x1,y1]
 Text is drawn one character per advance with the same monospace metrics the harness used for layout.
 """
-import json
 import os
 import pathlib
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
+from make_viewer import read_trace
 
 FONT_CACHE: dict[int, ImageFont.ImageFont] = {}
 
@@ -45,12 +45,7 @@ def composite_polygon(base: Image.Image, points, color) -> None:
 def main() -> None:
     src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
     crop = tuple(int(v) for v in sys.argv[3].split(",")) if len(sys.argv) > 3 else None
-    width, height, frames = 1280, 800, []
-    for line in src.read_text(encoding="utf-8", errors="replace").splitlines():
-        if line.startswith("SIZE:"):
-            width, height = (int(v) for v in line[5:].split("x"))
-        elif line.startswith("JSON:"):
-            frames.append(json.loads(line[5:]))
+    width, height, frames = read_trace(src)
     _, calls = frames[int(os.environ.get("FRAME", "-1"))]  # FRAME=0 picks the first recorded frame
 
     base = Image.new("RGBA", (width, height))

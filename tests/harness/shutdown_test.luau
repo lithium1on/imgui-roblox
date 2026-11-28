@@ -97,4 +97,58 @@ end
 run("DrawingImmediate", MockDrawingImmediate)
 run("Drawing", MockDrawing)
 
+local options = { RenderMode = "DrawingImmediate", DrawingImmediate = MockDrawingImmediate, AutoRender = false, Input = false }
+ImGui.Init(options)
+
+local order = {}
+local function record()
+	table.insert(order, "callback")
+end
+local first = ImGui.OnFrame(record)
+ImGui.OnFrame(function() table.insert(order, "marker") end)
+local second = ImGui.OnFrame(record)
+second:Disconnect()
+second:Disconnect()
+ImGui.Step(1 / 60, W, H)
+check("OnFrame: disconnecting one registration twice preserves the other and its order",
+	table.concat(order, ",") == "callback,marker")
+
+ImGui.Shutdown()
+ImGui.Init(options)
+table.clear(order)
+local added = false
+local pending
+ImGui.OnFrame(function()
+	pending:Disconnect()
+	if not added then
+		ImGui.OnFrame(function() table.insert(order, "added") end)
+		added = true
+	end
+end)
+pending = ImGui.OnFrame(function() table.insert(order, "disconnected") end)
+ImGui.OnFrame(record)
+first:Disconnect()
+ImGui.Step(1 / 60, W, H)
+check("OnFrame: an old handle cannot disconnect a new registration after shutdown",
+	table.find(order, "callback") ~= nil)
+check("OnFrame: disconnect takes effect during the frame and new callbacks wait until the next frame",
+	table.concat(order, ",") == "callback")
+table.clear(order)
+ImGui.Step(1 / 60, W, H)
+check("OnFrame: a callback registered mid-frame runs on the next frame", table.concat(order, ",") == "callback,added")
+ImGui.Shutdown()
+
+ImGui.Init(options)
+local longId = string.rep("a", 70 * 1024) -- Larger than the binding scratch buffer.
+local allocatedId
+ImGui.OnFrame(function()
+	allocatedId = ImGui.GetID(longId)
+end)
+ImGui.Step(1 / 60, W, H)
+check("bindings: a large string can use the context heap", type(allocatedId) == "number")
+ImGui.Shutdown()
+ImGui.Init(options)
+check("bindings: restarting after a heap allocation preserves the new context", ImGui.IsInitialized() and ImGui.GetStyle() ~= nil)
+ImGui.Shutdown()
+
 realPrint(string.format("RESULT %d failure(s)", failures))

@@ -1,5 +1,5 @@
--- The Cesium render mode (Roblox UI instances) against a fake Roblox: Frames, TextLabels, UICorner and UIGradient in a
--- ScreenGui. Checks the draw order, that a frame that did not change writes nothing, that ImGui.Cesium.Parent moves the
+-- The Studio render mode (Roblox UI instances) against a fake Roblox: Frames, TextLabels, UICorner and UIGradient in a
+-- ScreenGui. Checks the draw order, that a frame that did not change writes nothing, that ImGui.Studio.Parent moves the
 -- ScreenGui, and that the instances cover the same pixels as the DrawingImmediate calls for the same window.
 local ImGui = ImGuiBundle
 local W, H = 1280, 800
@@ -35,6 +35,8 @@ Enum = {
 }
 
 local writes = 0
+local rotatedTextWrites = 0
+local layoutReads, layoutReadAt = 0, 0
 local writeLog = {}
 local all = {}
 warn = function() end
@@ -46,6 +48,10 @@ local function NewInstance(className)
 	local object
 	object = setmetatable({}, {
 		__index = function(_, key)
+			if className == "ScreenGui" and key == "AbsolutePosition" then
+				layoutReads += 1
+				layoutReadAt = writes
+			end
 			if key == "Destroy" then
 				return function()
 					props.Destroyed = true
@@ -62,6 +68,13 @@ local function NewInstance(className)
 		__newindex = function(_, key, value)
 			if props.Destroyed then error("write to a destroyed instance") end
 			writes += 1
+			if className == "Frame" and key == "Rotation" and value ~= 0 and props.Visible then
+				for _, child in props.Children do
+					if child.ClassName == "TextLabel" and child.Visible then
+						rotatedTextWrites += 1
+					end
+				end
+			end
 			writeLog[className .. "." .. tostring(key)] = (writeLog[className .. "." .. tostring(key)] or 0) + 1
 			if key == "Parent" then
 				if props.Parent then
@@ -146,6 +159,17 @@ local function region(frame, parentW, parentH)
 	return contains, cx - reach, cy - reachY, cx + reach, cy + reachY, w, h
 end
 
+local function visibleSlots(gui)
+	local slots = {}
+	for _, frame in gui.Children do
+		if frame.ClassName == "Frame" and frame.Visible then
+			table.insert(slots, frame)
+		end
+	end
+	table.sort(slots, function(a, b) return a.ZIndex < b.ZIndex end)
+	return slots
+end
+
 -- Pixels painted by the ScreenGui, as a set of "x,y" cells (1 pixel)
 local function paintedBy(gui)
 	local cells = {}
@@ -170,21 +194,17 @@ local function paintedBy(gui)
 		end
 		return false
 	end
-	for _, slot in gui.Children do
-		if slot.ClassName == "Frame" and slot.Visible then
-			local contains, x0, y0, x1, y1, w, h = region(slot, W, H)
-			if slot.BackgroundTransparency < 1 then
-				mark(contains, x0, y0, x1, y1, nil, colorOf(slot, hasGradient(slot)))
-			end
-			for _, child in slot.Children do
-				if child.ClassName == "Frame" and child.Visible then
-					local inner, bx0, by0, bx1, by1 = region(child, w, h)
-					local ox, oy = resolve(slot.Position, W, H)
-					ox, oy = ox - (slot.AnchorPoint and slot.AnchorPoint.X or 0) * w, oy - (slot.AnchorPoint and slot.AnchorPoint.Y or 0) * h
-					if child.BackgroundTransparency < 1 then
-						mark(function(x, y) return inner(x - ox, y - oy) end, bx0 + ox, by0 + oy, bx1 + ox, by1 + oy, function(x, y) return contains(x, y) end, colorOf(child, false))
-					end
-				end
+	for _, slot in visibleSlots(gui) do
+		local contains, x0, y0, x1, y1, w, h = region(slot, W, H)
+		if slot.BackgroundTransparency < 1 then
+			mark(contains, x0, y0, x1, y1, nil, colorOf(slot, hasGradient(slot)))
+		end
+		for _, child in slot.Children do
+			if child.ClassName == "Frame" and child.Visible and child.BackgroundTransparency < 1 then
+				local inner, bx0, by0, bx1, by1 = region(child, w, h)
+				local ox, oy = resolve(slot.Position, W, H)
+				ox, oy = ox - (slot.AnchorPoint and slot.AnchorPoint.X or 0) * w, oy - (slot.AnchorPoint and slot.AnchorPoint.Y or 0) * h
+				mark(function(x, y) return inner(x - ox, y - oy) end, bx0 + ox, by0 + oy, bx1 + ox, by1 + oy, contains, colorOf(child, false))
 			end
 		end
 	end
@@ -269,41 +289,37 @@ for _, c in reference do
 end
 
 --------------------------------------------------------------------------------
--- Cesium
+-- Studio
 --------------------------------------------------------------------------------
 
-check("ImGui.Cesium.Parent can be set before Init", pcall(function() ImGui.Cesium.Parent = other end) and ImGui.Cesium.Parent == other)
+check("ImGui.Studio.Parent can be set before Init", pcall(function() ImGui.Studio.Parent = other end) and ImGui.Studio.Parent == other)
 state = WidgetsState()
-ImGui.Init(options("Cesium"))
-check("Cesium: ImGui.RenderMode", ImGui.RenderMode == "Cesium")
-local gui = ImGui.Cesium.ScreenGui
-check("Cesium: the ScreenGui goes where ImGui.Cesium.Parent says", gui ~= nil and gui.Parent == other and gui.IgnoreGuiInset == true)
+ImGui.Init(options("Studio"))
+check("Studio: ImGui.RenderMode", ImGui.RenderMode == "Studio")
+local gui = ImGui.Studio.ScreenGui
+check("Studio: the ScreenGui goes where ImGui.Studio.Parent says", gui ~= nil and gui.Parent == other and gui.IgnoreGuiInset == true)
 ImGui.OnFrame(function() WidgetsUI(ImGui, state) end)
 for _ = 1, 3 do ImGui.Step(1 / 60, W, H) end
 
-local visible, ordered, lastZ, labels = 0, true, -1, {}
-local function collectLabels(frame)
-	for _, child in frame.Children do
+local slots = visibleSlots(gui)
+local ordered, labels = true, {}
+for index, slot in slots do
+	ordered = ordered and slot.ZIndex == index
+	for _, child in slot.Children do
 		if child.ClassName == "TextLabel" and child.Visible then table.insert(labels, child.Text) end
 	end
 end
-for _, slot in gui.Children do
-	if slot.ClassName == "Frame" and slot.Visible then
-		visible += 1
-		if slot.ZIndex <= lastZ then ordered = false end
-		lastZ = slot.ZIndex
-		collectLabels(slot)
-	end
-end
-print(string.format("Cesium: %d slots, %d instances in total", visible, #gui.Children))
-check("Cesium: slots are in strictly increasing ZIndex order", ordered and visible > 50)
-check("Cesium: draws the same text as DrawingImmediate", table.concat(labels, "|") == table.concat(referenceTexts, "|"))
+print(string.format("Studio: %d slots, %d instances in total", #slots, #gui.Children))
+check("Studio: visible slots cover consecutive ZIndex layers", ordered and #slots > 50)
+check("Studio: draws the same text as DrawingImmediate", table.concat(labels, "|") == table.concat(referenceTexts, "|"))
 
 local before = writes
+local layoutBefore = layoutReads
 table.clear(writeLog)
 for _ = 1, 10 do ImGui.Step(1 / 60, W, H) end
 for key, n in writeLog do print("  repeated write", key, n) end
-check(string.format("Cesium: an unchanged frame writes nothing (%d writes over 10 frames)", writes - before), writes - before == 0)
+check(string.format("Studio: an unchanged frame writes nothing (%d writes over 10 frames)", writes - before), writes - before == 0)
+check("Studio: an unchanged frame does not refresh native layout", layoutReads == layoutBefore)
 
 local mine, theirs = paintedBy(gui), paintedByCalls(reference)
 local union, differ = 0, 0
@@ -319,25 +335,87 @@ for key in theirs do
 	end
 end
 local fraction = differ / math.max(union, 1)
-print(string.format("Cesium covers %d pixels, DrawingImmediate %d, %.2f%% differ", (function() local n = 0 for _ in mine do n += 1 end return n end)(), (function() local n = 0 for _ in theirs do n += 1 end return n end)(), fraction * 100))
-check("Cesium: the instances cover the pixels DrawingImmediate draws (under 0.05% differ)", fraction < 0.0005)
+print(string.format("Studio covers %d pixels, DrawingImmediate %d, %.2f%% differ", (function() local n = 0 for _ in mine do n += 1 end return n end)(), (function() local n = 0 for _ in theirs do n += 1 end return n end)(), fraction * 100))
+check("Studio: the instances cover the pixels DrawingImmediate draws (under 0.05% differ)", fraction < 0.0005)
 
-ImGui.Cesium.Parent = container
-check("Cesium: setting Parent moves the live ScreenGui", gui.Parent == container)
-ImGui.Cesium.Parent = locked
-check("Cesium: a parent the script cannot use leaves it where it is", gui.Parent == container)
-local ok = pcall(function() ImGui.Cesium.Parent = 5 end)
-check("Cesium: Parent must be an Instance", not ok)
-ok = pcall(function() ImGui.Cesium.Other = 1 end)
-check("Cesium: other fields cannot be set", not ok)
+ImGui.Studio.Parent = container
+check("Studio: setting Parent moves the live ScreenGui", gui.Parent == container)
+ImGui.Studio.Parent = locked
+check("Studio: a parent the script cannot use leaves it where it is", gui.Parent == container)
+local ok = pcall(function() ImGui.Studio.Parent = 5 end)
+check("Studio: Parent must be an Instance", not ok)
+ok = pcall(function() ImGui.Studio.Other = 1 end)
+check("Studio: other fields cannot be set", not ok)
 
 ImGui.Shutdown()
-check("Cesium: Shutdown destroys the ScreenGui", gui.Destroyed == true and ImGui.RenderMode == nil)
-check("Cesium: the ScreenGui is gone from ImGui.Cesium", ImGui.Cesium.ScreenGui == nil)
+check("Studio: Shutdown destroys the ScreenGui", gui.Destroyed == true and ImGui.RenderMode == nil)
+check("Studio: the ScreenGui is gone from ImGui.Studio", ImGui.Studio.ScreenGui == nil)
 
-ImGui.Cesium.Parent = container
-local okInit, err = pcall(ImGui.Init, options("cesium"))
-check("Cesium: the mode name ignores case: " .. tostring(err), okInit and ImGui.RenderMode == "Cesium")
+-- A shape entering before a text run changes the draw order while the text stays on screen.
+ImGui.Studio.Parent = container
+ImGui.Init(options("Studio"))
+gui = ImGui.Studio.ScreenGui
+local insertShape = false
+local textX = 80
+local text = "Stable text"
+ImGui.OnFrame(function()
+	local drawList = ImGui.GetForegroundDrawList()
+	if insertShape then
+		drawList:AddTriangleFilled(Vector2.new(100, 100), Vector2.new(180, 160), Vector2.new(122, 200), ImGui.COL32(255, 255, 255))
+	end
+	drawList:AddText(Vector2.new(textX, 90), ImGui.COL32(255, 255, 255), text)
+end)
+local function textSlot()
+	for _, frame in gui.Children do
+		if frame.Visible then
+			for _, child in frame.Children do
+				if child.ClassName == "TextLabel" and child.Text == text and child.Visible then return frame end
+			end
+		end
+	end
+	return nil
+end
+ImGui.Step(1 / 60, W, H)
+local textFirst = textSlot()
+layoutBefore = layoutReads
+textX += 20
+ImGui.Step(1 / 60, W, H)
+check("Studio: a moved visible frame refreshes layout once after its writes", layoutReads == layoutBefore + 1 and layoutReadAt == writes)
+rotatedTextWrites = 0
+insertShape = true
+layoutBefore = layoutReads
+ImGui.Step(1 / 60, W, H)
+local textAfter = textSlot()
+check("Studio: revealing and reordering frames refreshes layout once at the end", layoutReads == layoutBefore + 1 and layoutReadAt == writes)
+check("Studio: inserting a rotated shape preserves the existing text frame", textFirst ~= nil and textAfter == textFirst)
+check("Studio: inserting a shape updates stacking without rotating visible text", textAfter ~= nil and textAfter.ZIndex > 1 and rotatedTextWrites == 0)
+insertShape = false
+ImGui.Step(1 / 60, W, H)
+check("Studio: removed shapes are hidden and text returns to the first layer",
+	textFirst ~= nil and textSlot() == textFirst and textFirst.ZIndex == 1 and #visibleSlots(gui) == 1)
+
+table.clear(writeLog)
+layoutBefore = layoutReads
+text = "Stable text with a longer line"
+ImGui.Step(1 / 60, W, H)
+check("Studio: a longer unclipped label resizes its frame without rewriting the label's geometry",
+	textFirst ~= nil and textSlot() == textFirst and writeLog["Frame.Size"] == 1
+		and writeLog["TextLabel.Position"] == nil and writeLog["TextLabel.Size"] == nil)
+check("Studio: resizing an unclipped label's frame still refreshes layout once",
+	layoutReads == layoutBefore + 1 and layoutReadAt == writes)
+ImGui.Shutdown()
+
+ImGui.Studio.Parent = container
+local okInit, err = pcall(ImGui.Init, options("studio"))
+check("Studio: the mode name ignores case: " .. tostring(err), okInit and ImGui.RenderMode == "Studio")
+ImGui.Shutdown()
+
+local okLegacy, legacyError = pcall(ImGui.Init, options("Cesium"))
+check("Studio: the old render mode is rejected", not okLegacy and tostring(legacyError):find("unknown RenderMode", 1, true) ~= nil)
+check("Studio: the old settings field is absent", ImGui.Cesium == nil)
+
+ImGui.Init(options("Auto"))
+check("Studio: Auto selects Roblox UI when Drawing is unavailable", ImGui.RenderMode == "Studio")
 ImGui.Shutdown()
 
 print(string.format("RESULT %d failure(s)", failures))

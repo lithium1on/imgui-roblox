@@ -6,8 +6,7 @@ The project's own code is under the [MIT License](LICENSE).
 
 ## Dear ImGui
 
-Compiled into the bundles, unmodified. <https://github.com/ocornut/imgui>: tag v1.92.9b for `imgui.luau` and
-`imgui_debug.luau`, tag v1.92.9b-docking of the docking branch for `docking.luau` and `docking_debug.luau`, including
+Compiled into the bundles, unmodified. <https://github.com/ocornut/imgui>: the main and docking revisions pinned in [`build.py`](build.py), including
 `imstb_rectpack.h` and `imstb_textedit.h` from the same repository.
 
 ```
@@ -36,7 +35,7 @@ SOFTWARE.
 
 ## ImGuiColorTextEdit
 
-The IDE addon (`ide.luau`, `ImGui.TextEditor`), compiled into its WebAssembly modules, unmodified. <https://github.com/goossens/ImGuiColorTextEdit>, commit f28136480fa4091164e0b528dc9cca147c5a6ee9.
+The IDE addon (`ide.luau`, `ImGui.TextEditor`), compiled into its WebAssembly modules, unmodified. <https://github.com/goossens/ImGuiColorTextEdit>, revision pinned in [`build.py`](build.py).
 
 ```
 MIT License
@@ -64,7 +63,7 @@ SOFTWARE.
 
 ## ImPlot
 
-The ImPlot addon (`implot.luau`, `ImGui.ImPlot`), compiled into its WebAssembly modules, unmodified. <https://github.com/epezent/implot>, commit 7eeb9168d2e5e6b14e266d8782ecf7e649dfc3a4.
+The ImPlot addon (`implot.luau`, `ImGui.ImPlot`), compiled into its WebAssembly modules, unmodified. <https://github.com/epezent/implot>, revision pinned in [`build.py`](build.py).
 
 ```
 MIT License
@@ -92,7 +91,7 @@ SOFTWARE.
 
 ## ImGuizmo
 
-The ImGuizmo addon (`imguizmo.luau`, `ImGui.ImGuizmo`), compiled into its WebAssembly modules, unmodified (`ImGuizmo.cpp` only). <https://github.com/CedricGuillemet/ImGuizmo>, commit 18cef5e031d8c6973d80284c67f60549fafd78c1.
+The ImGuizmo addon (`imguizmo.luau`, `ImGui.ImGuizmo`), compiled into its WebAssembly modules, unmodified (`ImGuizmo.cpp` only). <https://github.com/CedricGuillemet/ImGuizmo>, revision pinned in [`build.py`](build.py).
 
 ```
 The MIT License (MIT)
@@ -120,7 +119,7 @@ SOFTWARE.
 
 ## imnodes
 
-The ImNodes addon (`imnodes.luau`, `ImGui.ImNodes`), compiled into its WebAssembly modules, unmodified. <https://github.com/Nelarius/imnodes>, commit eb36902c892548ef94f88f51ad7e7c9c7058a71c.
+The ImNodes addon (`imnodes.luau`, `ImGui.ImNodes`), compiled into its WebAssembly modules, unmodified. <https://github.com/Nelarius/imnodes>, revision pinned in [`build.py`](build.py).
 
 ```
 MIT License
@@ -148,7 +147,7 @@ SOFTWARE.
 
 ## imgui_markdown
 
-The Markdown addon (`markdown.luau`, `ImGui.Markdown`), compiled into its WebAssembly modules, unmodified. <https://github.com/enkisoftware/imgui_markdown>, commit 4acbf80584753e15ea54eb271129995862daac8f.
+The Markdown addon (`markdown.luau`, `ImGui.Markdown`), compiled into its WebAssembly modules, unmodified. <https://github.com/enkisoftware/imgui_markdown>, revision pinned in [`build.py`](build.py).
 
 ```
 Copyright (c) 2019 Juliette Foucaut and Doug Binks
@@ -172,7 +171,7 @@ freely, subject to the following restrictions:
 
 ## ImGuiNotify
 
-The Notify addon (`notify.luau`, `ImGui.InsertNotification`), compiled into its WebAssembly modules, unmodified; its Font Awesome icons are replaced by plain characters. <https://github.com/TyomaVader/ImGuiNotify>, commit d00e45f8d6b1e094bc9288d20eb3d2840f6a7d73.
+The Notify addon (`notify.luau`, `ImGui.InsertNotification`), compiled into its WebAssembly modules, unmodified; its Font Awesome icons are replaced by plain characters. <https://github.com/TyomaVader/ImGuiNotify>, revision pinned in [`build.py`](build.py).
 
 ```
 MIT License
@@ -203,15 +202,15 @@ SOFTWARE.
 
 The WebAssembly-to-Luau translator. Its runtime helpers are emitted into the translated module inside the bundles and
 are licensed under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). Their source code is available at
-<https://github.com/SovereignSatellite/Spider/tree/cfaf2fb7d68988d0183fb65d4182f3a5a1127282> (see `Targets/Luau/Printer/runtime`).
+<https://github.com/SovereignSatellite/Spider/tree/938a6d900b17abcf482b362e13c37811497f267a> (see `Targets/Luau/Printer/runtime`).
 
 ## Emscripten system libraries
 
 Parts of the C and C++ runtime linked into the WebAssembly modules by [Emscripten](https://github.com/emscripten-core/emscripten)
-6.0.9: musl libc (MIT), libc++, libc++abi and compiler-rt (Apache-2.0 WITH LLVM-exception) and dlmalloc (CC0).
+at the version pinned in [`build.py`](build.py). This includes musl libc (MIT), libc++, libc++abi and compiler-rt (Apache-2.0 WITH LLVM-exception) and dlmalloc (CC0).
 See <https://github.com/emscripten-core/emscripten/blob/main/LICENSE>.
 
 ## dear_bindings
 
-Build-time only: its metadata for Dear ImGui v1.92.9b and v1.92.9b-docking (MIT, <https://github.com/dearimgui/dear_bindings>) is used to
+Build-time only: its metadata for both Dear ImGui branches (MIT, <https://github.com/dearimgui/dear_bindings>) is used to
 generate the Luau API. No dear_bindings code is included in the bundles.

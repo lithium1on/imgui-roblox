@@ -16,7 +16,7 @@ local Modules, Enums, Common = ...
 
 local sformat, min, max = string.format, math.min, math.max
 
-local ImPlotAddon = { Name = "ImPlot", Protocol = 1, ImGuiVersion = "1.92.9b", Modules = Modules }
+local ImPlotAddon = { Name = "ImPlot", Modules = Modules }
 
 local SPEC_COLORS = { LineColor = true, FillColor = true, MarkerLineColor = true, MarkerFillColor = true }
 local SPEC_FIELDS = { "LineColor", "LineWeight", "FillColor", "FillAlpha", "Marker", "MarkerSize", "MarkerLineColor", "MarkerFillColor", "Size", "Offset", "Flags" }

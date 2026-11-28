@@ -25,6 +25,8 @@ import json
 import pathlib
 import re
 
+from file_utils import write_atomic
+
 LUA_RESERVED = {
     "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "if", "in", "local", "nil", "not", "or",
     "repeat", "return", "then", "true", "until", "while", "continue", "type", "export",
@@ -894,6 +896,17 @@ LUAU_EPILOGUE = r"""
 			end
 		end
 	end
+	Api.OnShutdown = function()
+		-- The old context owns these allocations. The next context starts with a fresh heap.
+		table.clear(Pending)
+		PendingCount = 0
+		M = nil
+		malloc, free = nil, nil
+		local empty = {}
+		for _, bind in binders do
+			bind(empty)
+		end
+	end
 end
 """
 
@@ -903,6 +916,9 @@ CPP_PRELUDE = """\
 #include "imgui.h"
 #include <emscripten/emscripten.h>
 #include <stddef.h>
+#include <string_view>
+
+static_assert(std::string_view(IMGUI_VERSION) == "__VERSION__", "Dear ImGui headers and dear_bindings metadata must match");
 
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Winvalid-offsetof"
@@ -953,12 +969,15 @@ def main() -> None:
     parser.add_argument("--out-cpp", required=True)
     parser.add_argument("--out-luau", required=True)
     parser.add_argument("--exclude", default="", help="comma-separated dear_bindings function names to leave out")
+    parser.add_argument("--expect-version", help="require this Dear ImGui version in the metadata")
     args = parser.parse_args()
     excluded = {name.strip() for name in args.exclude.split(",") if name.strip()}
 
     data = json.loads(pathlib.Path(args.json).read_text(encoding="utf-8"))
     model = Model(data)
     version = next((d["content"].strip('"') for d in data["defines"] if d["name"] == "IMGUI_VERSION"), "?")
+    if args.expect_version is not None and version != args.expect_version:
+        parser.error(f"metadata in {args.json} is for Dear ImGui {version}, expected {args.expect_version}")
 
     cpp = [CPP_PRELUDE.replace("__VERSION__", version)]
     luau = [LUAU_PRELUDE.replace("__VERSION__", version)]
@@ -1071,11 +1090,11 @@ def main() -> None:
 
     out_cpp = pathlib.Path(args.out_cpp)
     out_luau = pathlib.Path(args.out_luau)
-    out_cpp.parent.mkdir(parents=True, exist_ok=True)
-    out_luau.parent.mkdir(parents=True, exist_ok=True)
-    out_cpp.write_text("\n".join(cpp) + "\n", encoding="utf-8", newline="\n")
-    out_luau.write_text("\n".join(luau) + "\n", encoding="utf-8", newline="\n")
-    (out_luau.parent / "skipped.txt").write_text("\n".join(skipped) + "\n", encoding="utf-8")
+    for path, lines in ((out_cpp, cpp), (out_luau, luau), (out_luau.parent / "skipped.txt", skipped)):
+        contents = ("\n".join(lines) + "\n").encode("utf-8")
+        if not path.exists() or path.read_bytes() != contents:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_atomic(path, contents)
     print(f"bindings: {bound} functions bound, {len(skipped)} skipped (see {out_luau.parent / 'skipped.txt'})")
 
 

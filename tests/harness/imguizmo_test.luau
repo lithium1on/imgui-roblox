@@ -96,10 +96,12 @@ ImGui.OnFrame(function()
 	ImGuizmo.BeginFrame()
 	ImGuizmo.SetRect(0, 0, W, H)
 	ImGuizmo.DrawGrid(view, projection, identity, 10)
+	ImGuizmo.PushID("translate")
 	local changed = ImGuizmo.Manipulate(view, projection, ImGuizmo.OPERATION.TRANSLATE, ImGuizmo.MODE.WORLD, gizmoMatrix)
 	seen.changed = seen.changed or changed
 	seen.over = ImGuizmo.IsOver()
 	seen.using = ImGuizmo.IsUsing()
+	ImGuizmo.PopID()
 	local helperChanged, helperCFrame = ImGuizmo.ManipulateCFrame(CFrame.new(100, 0, 0), ImGuizmo.OPERATION.ROTATE, ImGuizmo.MODE.LOCAL,
 		{ Camera = camera })
 	seen.helperChanged, seen.helperCFrame = helperChanged, helperCFrame

@@ -7,8 +7,8 @@ local Signatures = ...
 local floor, max = math.floor, math.max
 local bor, lshift = bit32.bor, bit32.lshift
 local readf64, readi32 = buffer.readf64, buffer.readi32
-local writestring, writeu8, writef64, writef32, writei32, writeu32 =
-	buffer.writestring, buffer.writeu8, buffer.writef64, buffer.writef32, buffer.writei32, buffer.writeu32
+local writestring, writeu8, writef64, writef32, writeu32 =
+	buffer.writestring, buffer.writeu8, buffer.writef64, buffer.writef32, buffer.writeu32
 
 return function(host)
 	local Mem, Malloc, Free = host.Mem, host.Malloc, host.Free
