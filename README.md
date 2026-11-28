@@ -79,20 +79,29 @@ end)
 ### Roblox Studio
 
 Select `ReplicatedStorage` in Explorer, then use **File → Import Roblox Model** and select
-[ImGui.rbxm](../../releases/latest/download/ImGui.rbxm). The imported `ImGui` ModuleScript loads `Builds.DockingDebug` by
-default. For a different build, require the corresponding ModuleScript under `ImGui.Builds` directly. Require any addons
-you use from `ImGui.Addons` and pass them to `ImGui.Init`.
+[ImGui.rbxm](../../releases/latest/download/ImGui.rbxm). The imported `ImGui` ModuleScript provides `GetBuild` and
+`GetAddon`. Available builds are `ImGui`, `ImGuiDebug`, `Docking`, and `DockingDebug`.
+Available addons are `IDE`, `ImPlot`, `ImGuizmo`, `ImNodes`, `Markdown`, and `Notify`.
 
 Put this in a `LocalScript` under `StarterPlayerScripts` and press Play.
 
 ```lua
-local ImGui = require(game:GetService("ReplicatedStorage"):WaitForChild("ImGui"))
-ImGui.Studio.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
-ImGui.Init({ RenderMode = "Studio", Font = "Monospace", FontSize = 14 })
+local ImGuiModule = require(game:GetService("ReplicatedStorage"):WaitForChild("ImGui"))
+local ImGui = ImGuiModule:GetBuild("ImGui")
+local IDE = ImGuiModule:GetAddon("IDE")
+ImGui.Init({ RenderMode = "Studio", Font = "Monospace", FontSize = 14, Addons = IDE })
+
+local editor = ImGui.TextEditor.new()
+editor:SetLanguage("Luau")
 ImGui.OnFrame(function()
-	ImGui.ShowDemoWindow()
+	if ImGui.Begin("Editor") then
+		editor:Render("##code")
+	end
+	ImGui.End()
 end)
 ```
+
+Existing scripts that call `require(ReplicatedStorage.ImGui).Init(...)` still use `DockingDebug`.
 
 ### IDE addon
 
