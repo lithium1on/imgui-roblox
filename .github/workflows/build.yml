@@ -39,13 +39,26 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
         with:
           name: dist
           path: dist
+      - name: Build the Studio model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive=rojo-7.7.1-linux-x86_64.zip
+          gh release download v7.7.1 --repo rojo-rbx/rojo --pattern "$archive" --dir "$RUNNER_TEMP"
+          echo "00feb4fa0829a1dd72b49df2639da519a352bfe13cadcd83969e2ba2bb5693c4  $RUNNER_TEMP/$archive" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP/rojo"
+          "$RUNNER_TEMP/rojo/rojo" build studio.project.json --output dist/ImGui.rbxm
       - uses: softprops/action-gh-release@v3.0.4
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
           target_commitish: ${{ github.sha }}
-          files: dist/*.luau
+          files: |
+            dist/*.luau
+            dist/ImGui.rbxm
+          fail_on_unmatched_files: true
           generate_release_notes: true
