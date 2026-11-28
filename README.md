@@ -76,14 +76,25 @@ ImGui.OnFrame(function()
 end)
 ```
 
-For Roblox Studio, sync the bundle into `ReplicatedStorage` as a `ModuleScript` named `ImGui`. A Studio plugin can write
-the bundle with `ScriptEditorService:UpdateSourceAsync`, which supports the full source. Then run this from a `LocalScript`.
+### Roblox Studio
+
+Select `ReplicatedStorage` in Explorer, then use **File → Import Roblox Model** and select
+[ImGui.rbxm](../../releases/latest/download/ImGui.rbxm). The imported `ImGui` ModuleScript loads `Builds.DockingDebug` by
+default. For a different build, require the corresponding ModuleScript under `ImGui.Builds` directly. Require any addons
+you use from `ImGui.Addons` and pass them to `ImGui.Init`.
+
+Put this in a `LocalScript` under `StarterPlayerScripts` and press Play.
 
 ```lua
 local ImGui = require(game:GetService("ReplicatedStorage"):WaitForChild("ImGui"))
 ImGui.Studio.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 ImGui.Init({ RenderMode = "Studio", Font = "Monospace", FontSize = 14 })
+ImGui.OnFrame(function()
+	ImGui.ShowDemoWindow()
+end)
 ```
+
+### IDE addon
 
 With the IDE addon:
 
@@ -133,6 +144,7 @@ More in the wiki: [Getting started](../../wiki/Getting-Started) · [Init options
 
 | File | Size | Description |
 |---|---|---|
+| `ImGui.rbxm` | 7.21 MB | Importable Roblox Studio model with all four builds and six addons |
 | `imgui.luau` | 2.85 MB | Dear ImGui widgets |
 | `imgui_debug.luau` | 3.99 MB | Widgets, demo window and debug tools |
 | `docking.luau` | 3.28 MB | Dear ImGui's docking branch |

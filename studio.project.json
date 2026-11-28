@@ -1,0 +1,22 @@
+{
+  "name": "ImGui",
+  "tree": {
+    "$path": "studio/ImGui.luau",
+    "Builds": {
+      "$className": "Folder",
+      "ImGui": { "$path": "dist/imgui.luau" },
+      "ImGuiDebug": { "$path": "dist/imgui_debug.luau" },
+      "Docking": { "$path": "dist/docking.luau" },
+      "DockingDebug": { "$path": "dist/docking_debug.luau" }
+    },
+    "Addons": {
+      "$className": "Folder",
+      "IDE": { "$path": "dist/ide.luau" },
+      "ImPlot": { "$path": "dist/implot.luau" },
+      "ImGuizmo": { "$path": "dist/imguizmo.luau" },
+      "ImNodes": { "$path": "dist/imnodes.luau" },
+      "Markdown": { "$path": "dist/markdown.luau" },
+      "Notify": { "$path": "dist/notify.luau" }
+    }
+  }
+}
