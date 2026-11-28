@@ -19,6 +19,8 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from bundle import ADDON_PROTOCOL, header, read_source, wasm_factory, write_bundle  # noqa: E402
+from minify_luau import minify  # noqa: E402
+from share_addon_code import share_module  # noqa: E402
 
 IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -32,38 +34,66 @@ def luau_table(value: dict) -> str:
     return "{ " + ", ".join(items) + " }"
 
 
+def module_sources(specs: list[str], *, compact: bool) -> tuple[list[str], dict[str, str]]:
+    modules = {}
+    signatures = None
+    for spec in specs:
+        branch, _, paths = spec.partition("=")
+        luau_path, json_path, comparable_path = paths.split(",")
+        info = json.loads(pathlib.Path(json_path).read_text(encoding="utf-8"))
+        if signatures is not None and info["signatures"] != signatures:
+            raise ValueError(f"the {branch} module's exports have different signatures")
+        signatures = info["signatures"]
+        modules[branch] = (luau_path, info, comparable_path)
+
+    shared_source = None
+    if compact and modules.keys() == {"master", "docking"}:
+        master, docking = (modules[branch][2] for branch in ("master", "docking"))
+        shared_source = share_module(read_source(master), read_source(docking))
+        if shared_source is not None:
+            shared_source, _, _ = minify(shared_source)
+            separate_size = sum(pathlib.Path(path).stat().st_size for path, _, _ in modules.values())
+            if len(shared_source.encode("utf-8")) >= separate_size:
+                shared_source = None
+
+    parts = ["local Modules = {}\n"]
+    if shared_source is not None:
+        parts += [
+            "local function instantiate(imports, useDocking)\n",
+            f"return {wasm_factory(shared_source, shared=True)}(imports, useDocking)\n",
+            "end\n",
+        ]
+    for branch, (luau_path, info, _) in modules.items():
+        parts.append(
+            f"Modules.{branch} = {{ MemorySize = {info['memory_size']}, MemoryAlign = {info['memory_align']}, "
+            f"TableSize = {info['table_size']}, Instantiate = function(imports)\n"
+        )
+        if shared_source is None:
+            parts += [f"local instantiate = {wasm_factory(read_source(luau_path))}\n", "return instantiate(imports)\n"]
+        else:
+            parts.append(f"return instantiate(imports, {'true' if branch == 'docking' else 'false'})\n")
+        parts.append("end }\n")
+    return parts, signatures or {}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, help="the addon's Luau source")
     parser.add_argument("--common", required=True, help="luau/addons/common.luau")
-    parser.add_argument("--module", action="append", required=True, metavar="BRANCH=LUAU,JSON",
-                        help="a translated side module and the JSON build.py wrote for it (repeat per branch)")
+    parser.add_argument("--module", action="append", required=True, metavar="BRANCH=LUAU,JSON,READABLE_LUAU",
+                        help="side module, link metadata, and readable translation (repeat per branch)")
     parser.add_argument("--enums", help="JSON {table: {name: value}} extracted from the addon's headers")
     parser.add_argument("--version", required=True)
     parser.add_argument("--date", default=datetime.date.today().isoformat())
     parser.add_argument("--optimize-directive", action="store_true")
+    parser.add_argument("--compact", action="store_true", help="compact the code below the header onto one line")
     parser.add_argument("--notice")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
     top = header(args.date, args.version, args.optimize_directive, args.notice)
     enums = json.loads(pathlib.Path(args.enums).read_text(encoding="utf-8")) if args.enums else {}
-    parts = ["local Modules = {}\n"]
-    signatures = None
-    for spec in args.module:
-        branch, _, paths = spec.partition("=")
-        luau_path, json_path = paths.split(",")
-        info = json.loads(pathlib.Path(json_path).read_text(encoding="utf-8"))
-        if signatures is not None and info["signatures"] != signatures:
-            raise AssertionError(f"the {branch} module's exports have other signatures than the first module's")
-        signatures = info["signatures"]
-        parts += [
-            f"Modules.{branch} = {{ MemorySize = {info['memory_size']}, MemoryAlign = {info['memory_align']}, "
-            f"TableSize = {info['table_size']}, Instantiate = function(imports)\n",
-            f"local instantiate = {wasm_factory(luau_path)}\n",
-            "return instantiate(imports)\n",
-            "end }\n",
-        ]
+    parts, signatures = module_sources(args.module, compact=args.compact)
     parts += [
         f"local Enums = {luau_table(enums)}\n",
         "local Signatures = { " + ", ".join(f'{name} = "{signature}"' for name, signature in sorted(signatures.items())) + " }\n",
@@ -73,7 +103,7 @@ def main() -> None:
         f"Addon.ImGuiVersion = {json.dumps(args.version)}\n",
         "return Addon\n",
     ]
-    write_bundle(args.out, top, parts)
+    write_bundle(args.out, top, parts, compact=args.compact)
 
 
 if __name__ == "__main__":

@@ -59,7 +59,7 @@ for (const [label, calls] of FRAMES) {
 """
 
 
-def write_viewer(src: pathlib.Path, dst: pathlib.Path) -> int:
+def read_trace(src: pathlib.Path) -> tuple[int, int, list]:
     width, height = 1280, 800
     frames = []
     for line in src.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -67,7 +67,13 @@ def write_viewer(src: pathlib.Path, dst: pathlib.Path) -> int:
             frames.append(json.loads(line[5:]))
         elif line.startswith("SIZE:"):
             width, height = (int(v) for v in line[5:].split("x"))
-    html = TEMPLATE.replace("__DATA__", json.dumps(frames)).replace("__W__", str(width)).replace("__H__", str(height))
+    return width, height, frames
+
+
+def write_viewer(src: pathlib.Path, dst: pathlib.Path) -> int:
+    width, height, frames = read_trace(src)
+    data = json.dumps(frames).replace("<", "\\u003c")
+    html = TEMPLATE.replace("__W__", str(width)).replace("__H__", str(height)).replace("__DATA__", data)
     dst.write_text(html, encoding="utf-8")
     return len(frames)
 

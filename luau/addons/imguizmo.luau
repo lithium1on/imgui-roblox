@@ -92,15 +92,13 @@ end
 
 function ImGuizmoAddon.Install(host)
 	local Mem, Raw = host.Mem, host.Raw
-	local E = Common(host).Exports("rbx_imguizmo_", {
+	local C = Common(host)
+	local Call, String, Release = C.Call, C.String, C.Release
+	local E = C.Exports("rbx_imguizmo_", {
 		"buffers", "begin_frame", "set_drawlist", "set_rect", "set_orthographic", "enable", "set_id", "push_id", "push_id_int",
 		"pop_id", "set_axis_mask", "manipulate", "view_manipulate", "decompose", "recompose", "draw", "query", "setting",
 		"style_get", "style_set", "style_color_get", "style_color_set",
 	})
-
-	local function Call(closure, ...)
-		return closure[1](closure, ...)
-	end
 
 	local buffers = (Call(E.buffers))
 
@@ -182,13 +180,8 @@ function ImGuizmoAddon.Install(host)
 			Call(E.push_id_int, id)
 			return
 		end
-		local text = tostring(id)
-		local ptr = host.Malloc(#text + 1)
-		local mem = Mem()
-		buffer.writestring(mem, ptr, text)
-		buffer.writeu8(mem, ptr + #text, 0)
-		Call(E.push_id, ptr)
-		host.Free(ptr)
+		Call(E.push_id, (String(tostring(id))))
+		Release()
 	end
 
 	function ImGuizmo.PopID()

@@ -3,7 +3,8 @@
 
 The file starts with the watermark, the build date and the Dear ImGui version, then the optional --!optimize 2 directive
 and --notice line. Every other comment is removed: each part's token stream is checked to be unchanged by the removal,
-and the finished file is checked to have no comment after the header.
+and the finished file is checked to have no comment after the header. Compact output keeps the header on separate
+lines and removes layout whitespace from the code, preserving all tokens and string contents.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from minify_luau import tokenize  # noqa: E402
+from minify_luau import separator, tokenize  # noqa: E402
 from file_utils import write_atomic  # noqa: E402
 
 ADDON_PROTOCOL = 1
@@ -72,25 +73,44 @@ def read_source(path: str) -> str:
     return strip_comments(pathlib.Path(path).read_text(encoding="utf-8"), path)
 
 
-def wasm_factory(path: str) -> str:
+def wasm_factory(source: str, *, shared: bool = False) -> str:
     """Wrap a translated module in a factory that accepts imports and returns exports."""
+    args = "imports, useDocking" if shared else "imports"
+    instantiate = "module(nil, useDocking)" if shared else "module()"
     return (
-        "(function()\n" + read_source(path) +
-        "return function(imports)\n"
+        "(function()\n" + source +
+        f"return function({args})\n"
         "\trt_import_map = imports\n"
         "\trt_export_map = {}\n"
-        "\tmodule()\n"
+        f"\t{instantiate}\n"
         "\treturn rt_export_map\n"
         "end\n"
         "end)()"
     )
 
 
-def write_bundle(path: str, top: str, parts: list[str]) -> None:
+def compact_layout(source: str) -> str:
+    tokens = [(kind, value) for kind, value, _ in tokenize(source)]
+    parts = []
+    previous_kind, previous_value = "", ""
+    for kind, value in tokens:
+        # Valid Luau already requires a semicolon where a new line starting with '(' would be ambiguous.
+        parts.append(separator(previous_kind, previous_value, kind, value, False))
+        parts.append(value)
+        previous_kind, previous_value = kind, value
+    result = "".join(parts) + "\n"
+    if [(kind, value) for kind, value, _ in tokenize(result)] != tokens:
+        raise AssertionError("compacting the bundle changed its tokens")
+    return result
+
+
+def write_bundle(path: str, top: str, parts: list[str], *, compact: bool) -> None:
     body = "".join(parts)
     leftover = next((m for m in LEXEMES.finditer(body) if m.group("comment") is not None), None)
     if leftover is not None:
         raise AssertionError(f"{path}: a comment is left after the header: {leftover.group(0)[:60]!r}")
+    if compact:
+        body = compact_layout(body)
     out = pathlib.Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
     write_atomic(out, (top + body).encode("utf-8"))
@@ -107,6 +127,7 @@ def main() -> None:
     parser.add_argument("--docking", action="store_true")
     parser.add_argument("--date", default=datetime.date.today().isoformat())
     parser.add_argument("--optimize-directive", action="store_true", help="add --!optimize 2 to the header")
+    parser.add_argument("--compact", action="store_true", help="compact the code below the header onto one line")
     parser.add_argument("--notice", help="one extra header line, e.g. license notices")
     parser.add_argument("--build-name", default="", help="the bundle's name, which the runtime reports as ImGui.Build")
     parser.add_argument("--out", required=True)
@@ -115,7 +136,7 @@ def main() -> None:
     label = args.version + (" docking" if args.docking else "")
     top = header(args.date, label, args.optimize_directive, args.notice)
     parts = [
-        f"local WasmInstantiate = {wasm_factory(args.wasm_luau)}\n",
+        f"local WasmInstantiate = {wasm_factory(read_source(args.wasm_luau))}\n",
         "local InstallBindings = (function()\n",
         read_source(args.bindings) if args.bindings else "return nil\n",
         "end)()\n",
@@ -126,7 +147,7 @@ def main() -> None:
         read_source(args.runtime),
         f"end)(WasmInstantiate, InstallBindings, Renderer, {json.dumps(args.build_name)}, {json.dumps(args.version)}, {ADDON_PROTOCOL})\n",
     ]
-    write_bundle(args.out, top, parts)
+    write_bundle(args.out, top, parts, compact=args.compact)
 
 
 if __name__ == "__main__":

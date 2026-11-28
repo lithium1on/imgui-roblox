@@ -19,23 +19,12 @@ local NotifyAddon = { Name = "Notify", Modules = Modules }
 local TOAST_TYPES = { None = 0, Success = 1, Warning = 2, Error = 3, Info = 4 }
 
 function NotifyAddon.Install(host)
-	local E = Common(host).Exports("rbx_notify_", { "insert", "render", "count", "clear", "remove", "take_pressed" })
-
-	local function Call(closure, ...)
-		return closure[1](closure, ...)
-	end
+	local C = Common(host)
+	local Call, String, Release = C.Call, C.String, C.Release
+	local E = C.Exports("rbx_notify_", { "insert", "render", "count", "clear", "remove", "take_pressed" })
 
 	local buttons = {} -- button id -> { callback, script }
 	local nextButton = 0
-
-	local function Text(value)
-		local text = if value == nil then "" else tostring(value)
-		local ptr = host.Malloc(#text + 1)
-		local mem = host.Mem()
-		buffer.writestring(mem, ptr, text)
-		buffer.writeu8(mem, ptr + #text, 0)
-		return ptr
-	end
 
 	local function Insert(script, toast, content)
 		if type(toast) ~= "table" then
@@ -51,11 +40,9 @@ function NotifyAddon.Install(host)
 			button = nextButton
 			buttons[button] = { toast.OnButtonPress, script }
 		end
-		local title, body, label = Text(toast.Title), Text(toast.Content), Text(toast.ButtonLabel)
+		local title, body, label = String(toast.Title), String(toast.Content), String(toast.ButtonLabel)
 		Call(E.insert, toastType, toast.DismissTime or 3000, title, body, label, button)
-		host.Free(title)
-		host.Free(body)
-		host.Free(label)
+		Release()
 	end
 
 	local function Render()
@@ -91,6 +78,7 @@ function NotifyAddon.Install(host)
 				end,
 				ClearNotifications = function()
 					Call(E.clear)
+					table.clear(buttons)
 				end,
 				GetNotificationCount = function()
 					return Call(E.count)

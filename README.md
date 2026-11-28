@@ -19,7 +19,7 @@ Drawn with Potassium's **DrawingImmediate**, an executor's **Drawing** library, 
 | **Stability** | Unmodified Dear ImGui, and every bundle, addon and example goes through the headless tests before a release. |
 | **Size** | One file per bundle, with addons loaded separately by the scripts that use them. |
 | **Parity** | Dear ImGui's API from Luau under its C++ names, generated from Dear ImGui's own metadata, docking branch included. |
-| **Optimization** | The translated code is rewritten, minified and compiled at Luau's optimization level 2: frames about 15% faster than before. |
+| **Optimization** | The C++ core uses size optimization, and the generated source is minified and runs at Luau optimization level 2. |
 
 ## Features
 
@@ -133,16 +133,16 @@ More in the wiki: [Getting started](../../wiki/Getting-Started) · [Init options
 
 | File | Size | Description |
 |---|---|---|
-| `imgui.luau` | 3.32 MB | Dear ImGui widgets |
-| `imgui_debug.luau` | 4.86 MB | Widgets, demo window and debug tools |
-| `docking.luau` | 3.86 MB | Dear ImGui's docking branch |
-| `docking_debug.luau` | 5.49 MB | Docking, demo window and debug tools |
-| `ide.luau` | 2.94 MB | `ImGui.TextEditor`, a code editor |
-| `implot.luau` | 4.59 MB | `ImGui.ImPlot`, interactive plots |
-| `imguizmo.luau` | 0.53 MB | `ImGui.ImGuizmo`, 3D handles |
-| `imnodes.luau` | 0.38 MB | `ImGui.ImNodes`, a node editor |
-| `markdown.luau` | 0.10 MB | `ImGui.Markdown` |
-| `notify.luau` | 0.11 MB | Toast notifications |
+| `imgui.luau` | 2.85 MB | Dear ImGui widgets |
+| `imgui_debug.luau` | 3.99 MB | Widgets, demo window and debug tools |
+| `docking.luau` | 3.28 MB | Dear ImGui's docking branch |
+| `docking_debug.luau` | 4.49 MB | Docking, demo window and debug tools |
+| `ide.luau` | 1.69 MB | `ImGui.TextEditor`, a code editor |
+| `implot.luau` | 2.60 MB | `ImGui.ImPlot`, interactive plots |
+| `imguizmo.luau` | 0.51 MB | `ImGui.ImGuizmo`, 3D handles |
+| `imnodes.luau` | 0.27 MB | `ImGui.ImNodes`, a node editor |
+| `markdown.luau` | 0.06 MB | `ImGui.Markdown` |
+| `notify.luau` | 0.07 MB | Toast notifications |
 
 Every file loads the same way; change the name at the end of the URL, e.g. `https://github.com/lithium1on/imgui-roblox/releases/latest/download/docking.luau`.
 
@@ -157,8 +157,15 @@ python build.py         # builds the four bundles and the six addons into dist/
 python build.py test    # runs the headless tests against every bundle
 ```
 
-`python build.py --help` lists the rest (`python build.py docking` for one bundle, `bench`, `toolchain`, `clean`,
-`--opt -Oz` for smaller bundles). Step-by-step instructions and troubleshooting: [Building & internals](../../wiki/Building-and-Internals).
+The core bundles use Emscripten's `-Os` by default. Use `python build.py --opt=-O2` to favor runtime speed or
+`python build.py --opt=-Oz` for the smallest output. The default build compacts the code below the bundle header onto
+one line. Use `python build.py --no-minify` to keep Spider's names and the multiline layout for debugging.
+
+Each addon download supports both the master and docking cores. The default build stores identical translated
+code once, with branch-specific imports, layouts, and state selected when the addon loads.
+
+`python build.py --help` lists the other commands. For example, `python build.py docking` builds just the docking bundle.
+See [Building & internals](../../wiki/Building-and-Internals) for setup and troubleshooting.
 
 ### Updating dependencies
 

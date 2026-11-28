@@ -141,4 +141,29 @@ if not ImGui.HasDocking then
 end
 check("failed Init calls leave ImGui uninitialized", not ImGui.IsInitialized())
 
+local attempts, connections = 0, 0
+local retryLibrary = setmetatable({}, { __index = MockDrawingImmediate })
+function retryLibrary.GetPaint()
+	attempts += 1
+	if attempts <= 2 then
+		error("paint service unavailable")
+	end
+	return {
+		Connect = function()
+			connections += 1
+			return { Disconnect = function() connections -= 1 end }
+		end,
+	}
+end
+local retryOptions = base({ RenderMode = "DrawingImmediate", DrawingImmediate = retryLibrary, AutoRender = true })
+for _ = 1, 2 do
+	ok, err = pcall(ImGui.Init, retryOptions)
+	check("a paint connection failure leaves Init retryable", not ok and not ImGui.IsInitialized()
+		and string.find(tostring(err), "paint service unavailable", 1, true) ~= nil)
+end
+ImGui.Init(retryOptions)
+check("retry connects the frame loop after two startup failures", attempts == 3 and connections == 1 and ImGui.IsInitialized())
+ImGui.Shutdown()
+check("Shutdown disconnects the retried frame loop", connections == 0)
+
 print(string.format("RESULT %d failure(s)", failures))

@@ -357,18 +357,19 @@ ImGui.Init(options("Studio"))
 gui = ImGui.Studio.ScreenGui
 local insertShape = false
 local textX = 80
+local text = "Stable text"
 ImGui.OnFrame(function()
 	local drawList = ImGui.GetForegroundDrawList()
 	if insertShape then
 		drawList:AddTriangleFilled(Vector2.new(100, 100), Vector2.new(180, 160), Vector2.new(122, 200), ImGui.COL32(255, 255, 255))
 	end
-	drawList:AddText(Vector2.new(textX, 90), ImGui.COL32(255, 255, 255), "Stable text")
+	drawList:AddText(Vector2.new(textX, 90), ImGui.COL32(255, 255, 255), text)
 end)
 local function textSlot()
 	for _, frame in gui.Children do
 		if frame.Visible then
 			for _, child in frame.Children do
-				if child.ClassName == "TextLabel" and child.Text == "Stable text" and child.Visible then return frame end
+				if child.ClassName == "TextLabel" and child.Text == text and child.Visible then return frame end
 			end
 		end
 	end
@@ -392,6 +393,16 @@ insertShape = false
 ImGui.Step(1 / 60, W, H)
 check("Studio: removed shapes are hidden and text returns to the first layer",
 	textFirst ~= nil and textSlot() == textFirst and textFirst.ZIndex == 1 and #visibleSlots(gui) == 1)
+
+table.clear(writeLog)
+layoutBefore = layoutReads
+text = "Stable text with a longer line"
+ImGui.Step(1 / 60, W, H)
+check("Studio: a longer unclipped label resizes its frame without rewriting the label's geometry",
+	textFirst ~= nil and textSlot() == textFirst and writeLog["Frame.Size"] == 1
+		and writeLog["TextLabel.Position"] == nil and writeLog["TextLabel.Size"] == nil)
+check("Studio: resizing an unclipped label's frame still refreshes layout once",
+	layoutReads == layoutBefore + 1 and layoutReadAt == writes)
 ImGui.Shutdown()
 
 ImGui.Studio.Parent = container

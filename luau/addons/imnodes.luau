@@ -54,21 +54,31 @@ function ImNodesAddon.Install(host)
 
 	---------------------------------------------------------------------------- editors and style
 
+	local function CheckEditor(editor)
+		local owned = if type(editor) == "table" then editorsByScript[editor.__script] else nil
+		if not host.Alive() or owned == nil or not owned[editor] then
+			error("[ImGui] expected a live ImNodes editor from this context", 3)
+		end
+		return owned
+	end
+
 	-- nil: the default editor
 	function ImNodes.EditorContextSet(editor)
+		if editor ~= nil then
+			CheckEditor(editor)
+		end
 		Call(E.editor_set, if editor ~= nil then editor.__ptr else 0)
 	end
 
 	function ImNodes.EditorContextFree(editor)
-		if editor.__ptr ~= 0 then
-			Call(E.editor_set, 0)
-			Call(E.editor_free, editor.__ptr)
-			editor.__ptr = 0
+		if type(editor) == "table" and editor.__ptr == 0 then
+			return
 		end
-		local owned = editorsByScript[editor.__script]
-		if owned ~= nil then
-			owned[editor] = nil
-		end
+		local owned = CheckEditor(editor)
+		Call(E.editor_set, 0)
+		Call(E.editor_free, editor.__ptr)
+		editor.__ptr = 0
+		owned[editor] = nil
 	end
 
 	function ImNodes.EditorContextGetPanning()

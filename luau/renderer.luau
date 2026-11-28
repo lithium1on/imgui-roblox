@@ -862,11 +862,11 @@ function Renderer.CreateWalker(backend, measureGlyph, options, metrics)
 					end
 					local n, last = 3, ic
 					while j + 3 <= elemCount do
-						local jp = idxBase + j * 2
-						if readu16(mem, jp) ~= ia or readu16(mem, jp + 2) ~= last then
+						local nextIndex = idxBase + j * 2
+						if readu16(mem, nextIndex) ~= ia or readu16(mem, nextIndex + 2) ~= last then
 							break
 						end
-						local id = readu16(mem, jp + 4)
+						local id = readu16(mem, nextIndex + 4)
 						local pd = vtxBase + id * 20
 						n += 1
 						px[n], py[n] = readf32(mem, pd), readf32(mem, pd + 4)
@@ -1168,8 +1168,19 @@ end
 
 local WHITE = 0xFFFFFF
 
--- Where the ScreenGui goes when ImGui.Studio.Parent is not set: somewhere game scripts cannot see, if there is such a place
-function Renderer.DefaultParent()
+local function TryParent(object, parent)
+	if parent == nil then
+		return false
+	end
+	-- Roblox can leave the object unparented when the script cannot use the requested container.
+	pcall(function()
+		object.Parent = parent
+	end)
+	return object.Parent == parent
+end
+
+-- The Studio overlay and input GUI prefer protected containers when the host provides one.
+function Renderer.AttachToDefaultParent(object)
 	local candidates = {
 		function()
 			return gethui()
@@ -1181,24 +1192,13 @@ function Renderer.DefaultParent()
 			return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
 		end,
 	}
-	local probe = Instance.new("Folder")
 	for _, candidate in candidates do
 		local ok, parent = pcall(candidate)
-		if ok and parent ~= nil then
-			-- Assigning a parent a script may not use does not error: the instance just stays unparented
-			pcall(function()
-				probe.Parent = parent
-			end)
-			local accepted = probe.Parent == parent
-			probe:Destroy()
-			if accepted then
-				return parent
-			end
-			probe = Instance.new("Folder")
+		if ok and TryParent(object, parent) then
+			return true
 		end
 	end
-	probe:Destroy()
-	return nil
+	return false
 end
 
 function Renderer.Studio(fontSlots, options, requestedParent)
@@ -1207,6 +1207,7 @@ function Renderer.Studio(fontSlots, options, requestedParent)
 	local UD2, UD = UDim2.new, UDim.new
 	local V2 = Vector2.new
 	local HALF = V2(0.5, 0.5)
+	local FILL_PARENT = UD2(1, 0, 1, 0)
 	local atan2, deg = math.atan2, math.deg
 
 	-- The edge of a right triangle: opaque up to the middle of the gradient, transparent after it
@@ -1231,15 +1232,9 @@ function Renderer.Studio(fontSlots, options, requestedParent)
 
 	local function Attach(parent)
 		if parent == nil then
-			parent = Renderer.DefaultParent()
+			return Renderer.AttachToDefaultParent(gui)
 		end
-		if parent == nil then
-			return false
-		end
-		pcall(function()
-			gui.Parent = parent
-		end)
-		return gui.Parent == parent
+		return TryParent(gui, parent)
 	end
 
 	if not Attach(requestedParent) then
@@ -1637,9 +1632,9 @@ function Renderer.Studio(fontSlots, options, requestedParent)
 		local root = slot.root
 		local cw, ch = x1 - x0, y1 - y0
 		Place(root, x0, y0, cw, ch, W, H)
-		local label = slot.label
-		if label == nil then
-			label = new("TextLabel")
+		local state = slot.label
+		if state == nil then
+			local label = new("TextLabel")
 			label.BackgroundTransparency = 1
 			label.BorderSizePixel = 0
 			label.Active = false
@@ -1650,24 +1645,18 @@ function Renderer.Studio(fontSlots, options, requestedParent)
 			label.TextScaled = false
 			label.AutoLocalize = false
 			label.TextStrokeTransparency = 1
+			if not clipped then
+				label.Size = FILL_PARENT
+			end
 			label.Parent = root.f
-			slot.label = label
-			slot.lstate = {}
+			state = { f = label }
+			slot.label = state
 		end
-		local state = slot.lstate
-		-- Placed inside the container, so a clipped text is cut by the container and not moved
-		local lx, ly, lw, lh = x - x0, y - y0, w, size
-		if state.x ~= lx or state.y ~= ly or state.bw ~= cw or state.bh ~= ch then
-			label.Position = UD2(lx / cw, 0, ly / ch, 0)
-			state.x, state.y = lx, ly
-			layoutChanged = true
+		if clipped then
+			-- Keep the full label in place while its container cuts off the portion outside the clip.
+			Place(state, x - x0, y - y0, w, size, cw, ch)
 		end
-		if state.w ~= lw or state.h ~= lh or state.bw ~= cw or state.bh ~= ch then
-			label.Size = UD2(lw / cw, 0, lh / ch, 0)
-			state.w, state.h = lw, lh
-			layoutChanged = true
-		end
-		state.bw, state.bh = cw, ch
+		local label = state.f
 		if state.fontSlot ~= slotFont then
 			label.Font = RobloxFont(fontSlots[slotFont])
 			state.fontSlot = slotFont

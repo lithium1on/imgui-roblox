@@ -56,7 +56,8 @@ DIST = ROOT / "dist"
 HARNESS = ROOT / "tests" / "harness"
 EXAMPLES = ROOT / "examples"
 
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(HARNESS)]
+import make_viewer  # noqa: E402
 import wasm_info  # noqa: E402
 from file_utils import write_atomic  # noqa: E402
 
@@ -333,7 +334,8 @@ def setup_dear_bindings() -> None:
             continue
         step(f"dear_bindings metadata ({branch['release']})")
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(download(f"https://github.com/dearimgui/dear_bindings/releases/download/{branch['release']}/dcimgui.json"))
+        url = f"https://github.com/dearimgui/dear_bindings/releases/download/{branch['release']}/dcimgui.json"
+        write_atomic(target, download(url))
 
 
 def setup_libraries() -> None:
@@ -508,10 +510,6 @@ def addon_dir(name: str, branch_key: str) -> Path:
     return BUILD / "addons" / name / branch_key
 
 
-def addon_module_luau(name: str, branch_key: str, args) -> Path:
-    return addon_dir(name, branch_key) / ("module.min.luau" if args.minify else "module.opt.luau")
-
-
 def build_addon_module(name: str, branch_key: str, args) -> dict:
     """Build an addon's side module for one branch and return its import and export metadata."""
     addon = ADDONS[name]
@@ -519,9 +517,11 @@ def build_addon_module(name: str, branch_key: str, args) -> dict:
     work = addon_dir(name, branch_key)
     info_path = work / "module.json"
     wasm = work / "module.wasm"
+    # Assertion paths should use the same spelling in both branch translations.
     flags = [
         "-std=c++17", "-DNDEBUG", "-fno-exceptions", "-fno-rtti", "-Oz",
         "-fPIC", "-fvisibility=hidden", "-fvisibility-inlines-hidden",
+        f"-ffile-prefix-map={branch['imgui']}=imgui",
         *(f"-I{path}" for path in addon["includes"]), f"-I{branch['imgui']}", f"-I{ROOT / 'src'}", f"-I{ADDON_SOURCES}",
         f'-DIMGUI_USER_CONFIG="{addon.get("config", "imconfig_roblox.h")}"', *addon.get("flags", []),
     ]
@@ -622,7 +622,8 @@ def build_variant(name: str, args, addon_modules: dict[str, dict]) -> None:
         "--out-cpp", bindings_cpp, "--out-luau", bindings_luau, "--exclude", ",".join(excluded),
         "--expect-version", IMGUI_VERSION,
     ]
-    bindings_inputs = {"command": list(map(str, bindings_command)), "files": file_state([bindings_tool, branch["bindings"]])}
+    binding_sources = [bindings_tool, tools / "file_utils.py", branch["bindings"]]
+    bindings_inputs = {"command": list(map(str, bindings_command)), "files": file_state(binding_sources)}
     bindings_record = gen / "bindings.json"
     if cached_build(bindings_record, bindings_inputs, [bindings_cpp, bindings_luau]) is None:
         step("generating bindings")
@@ -674,6 +675,8 @@ def build_variant(name: str, args, addon_modules: dict[str, dict]) -> None:
         command.append("--docking")
     if args.optimize_directive:
         command.append("--optimize-directive")
+    if args.minify:
+        command.append("--compact")
     bundle_inputs = {
         "command": list(map(str, command)), "files": file_state([*BUNDLE_TOOLS, wasm_luau, runtime, renderer, bindings_luau]),
     }
@@ -726,7 +729,7 @@ def build_addon(name: str, args) -> None:
     out = bundle_path(name)
     print(f"=== {name} -> {relative(out)}", flush=True)
     bundler, common = ROOT / "tools" / "bundle_addon.py", ROOT / "luau" / "addons" / "common.luau"
-    sources = [*BUNDLE_TOOLS, bundler, common, addon["luau"]]
+    sources = [*BUNDLE_TOOLS, bundler, bundler.with_name("share_addon_code.py"), common, addon["luau"]]
     command = [
         sys.executable, bundler, "--source", addon["luau"], "--common", common,
         "--version", IMGUI_VERSION, "--date", args.date, "--notice", addon["notice"], "--out", out,
@@ -738,12 +741,16 @@ def build_addon(name: str, args) -> None:
         sources.append(enums[0])
         command += ["--enums", enums_path]
     for branch_key in BRANCHES:
-        module = addon_module_luau(name, branch_key, args)
-        symbols = addon_dir(name, branch_key) / "module.json"
-        sources += [module, symbols]
-        command += ["--module", f"{branch_key}={module},{symbols}"]
+        branch_dir = addon_dir(name, branch_key)
+        readable = branch_dir / "module.opt.luau"
+        module = branch_dir / "module.min.luau" if args.minify else readable
+        symbols = branch_dir / "module.json"
+        sources += [module, symbols, readable]
+        command += ["--module", f"{branch_key}={module},{symbols},{readable}"]
     if args.optimize_directive:
         command.append("--optimize-directive")
+    if args.minify:
+        command.append("--compact")
     inputs = {"command": list(map(str, command)), "files": file_state(sources), "enum_prefixes": enums[1] if enums else []}
     record = work / "bundle.json"
     if cached_build(record, inputs, [out]) is not None:
@@ -804,9 +811,6 @@ def find_luau(explicit: str | None) -> str:
 
 def run_luau(name: str, source: str, luau: str, flags: list[str]) -> tuple[int, str]:
     """Runs Luau source with the CLI; writes build/test/<name>.run.luau, .out.txt and a replay .html."""
-    sys.path.insert(0, str(HARNESS))
-    import make_viewer
-
     test_dir = BUILD / "test"
     test_dir.mkdir(parents=True, exist_ok=True)
     run_path = test_dir / f"{name}.run.luau"
@@ -1002,8 +1006,8 @@ def main() -> int:
     commands.add_parser("setup", help="download and prepare every toolchain")
     build = commands.add_parser("build", help="build bundles and addons (the default command)")
     build.add_argument("variants", nargs="*", help=f"what to build: {', '.join([*VARIANTS, *ADDONS])} (default: all)")
-    build.add_argument("--opt", default="-O2", help="em++ optimization flags for bundles, e.g. -Oz for smaller bundles (default -O2)")
-    build.add_argument("--no-minify", dest="minify", action="store_false", help="keep Spider's names and layout")
+    build.add_argument("--opt", default="-Os", help="em++ optimization flags for bundles, e.g. --opt=-O2 for speed (default -Os)")
+    build.add_argument("--no-minify", dest="minify", action="store_false", help="keep Spider's names and multiline bundle layout")
     build.add_argument("--no-optimize-directive", dest="optimize_directive", action="store_false", help="leave out --!optimize 2")
     build.add_argument("--date", default=datetime.date.today().isoformat(), help="build date written in the header")
     test = commands.add_parser("test", help="run the headless tests and the examples")

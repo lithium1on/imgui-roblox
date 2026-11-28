@@ -6,16 +6,14 @@
 local WasmInstantiate, InstallBindings, Renderer, BuildName, ImGuiVersion, ADDON_PROTOCOL = ...
 local DEFAULT_FONT_SIZE = 13
 
-local band, bor, rshift, lshift = bit32.band, bit32.bor, bit32.rshift, bit32.lshift
-local readu8, readu16, readu32, readi32 = buffer.readu8, buffer.readu16, buffer.readu32, buffer.readi32
-local readf32, readf64, readstring = buffer.readf32, buffer.readf64, buffer.readstring
+local band, rshift = bit32.band, bit32.rshift
+local readu32, readi32, readf64, readstring = buffer.readu32, buffer.readi32, buffer.readf64, buffer.readstring
 local writeu8, writeu16, writeu32, writei32 = buffer.writeu8, buffer.writeu16, buffer.writeu32, buffer.writei32
 local writef32, writef64, writestring = buffer.writef32, buffer.writef64, buffer.writestring
 local bufferlen = buffer.len
-local sfind, ssub, sformat, smatch, schar, srep, slower = string.find, string.sub, string.format, string.match, string.char, string.rep, string.lower
+local sfind, ssub, sformat, smatch, schar, slower = string.find, string.sub, string.format, string.match, string.char, string.lower
 local floor, min, max, huge = math.floor, math.min, math.max, math.huge
 local tconcat, tclear = table.concat, table.clear
-local utf8char = utf8.char
 local clock = os.clock
 local warn = warn or function(...)
 	print("[warn]", ...)
@@ -903,30 +901,7 @@ local function CreateUserInput(options, hitTest)
 			sinkScroller.Parent = sinkGui
 		end
 
-		-- Prefer a container game scripts cannot see. A LocalScript is not allowed in CoreGui, but assigning the parent
-		-- there does not error (it stays nil), so check where the ScreenGui actually ended up.
-		local parents = {
-			function()
-				return gethui()
-			end,
-			function()
-				return game:GetService("CoreGui")
-			end,
-			function()
-				return game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
-			end,
-		}
-		for _, getParent in parents do
-			local ok, parent = pcall(getParent)
-			if ok and parent ~= nil then
-				pcall(function()
-					sinkGui.Parent = parent
-				end)
-				if sinkGui.Parent == parent then
-					break
-				end
-			end
-		end
+		Renderer.AttachToDefaultParent(sinkGui)
 	end)
 	if sinkGui ~= nil and sinkGui.Parent == nil then
 		warn("[ImGui] could not place the input GUI: typed text follows the US layout and the camera may zoom on scroll")
@@ -1330,6 +1305,7 @@ local function CreateBackend(mode, options)
 end
 
 local Step -- runs one frame of this bundle's context; defined below
+local StopContext
 
 local function SafeStep()
 	local ok, err = pcall(Step)
@@ -1362,6 +1338,7 @@ local function StartContext(options, mode)
 	tclear(FontSlots)
 	local baseSlot = AllocateFontSlot(Renderer.ResolveFont(mode, options.Font))
 	local backend, paintLibrary = CreateBackend(mode, options)
+	Backend, RenderMode = backend, mode
 
 	local ok, err = pcall(function()
 		Options = options
@@ -1380,6 +1357,8 @@ local function StartContext(options, mode)
 
 		F._initialize[1](F._initialize)
 		F.rbx_init[1](F.rbx_init, baseSlot, options.FontSize or DEFAULT_FONT_SIZE)
+		Initialized = true
+		Generation += 1
 
 		local keyBegin = F.rbx_key_named_begin[1](F.rbx_key_named_begin)
 		local keyEnd = F.rbx_key_named_end[1](F.rbx_key_named_end)
@@ -1407,7 +1386,6 @@ local function StartContext(options, mode)
 			io.ConfigFlags = band(io.ConfigFlags, bit32.bnot(Raw.ConfigFlags.DockingEnable))
 		end
 
-		Backend, RenderMode = backend, mode
 		RenderDrawData = Renderer.CreateWalker(backend, measureGlyph, options, textMetrics)
 		if options.Input ~= false and game ~= nil then
 			InputPump, InputPost, InputCleanup = CreateUserInput(options, function(x, y)
@@ -1421,33 +1399,18 @@ local function StartContext(options, mode)
 				return (hitTest[1](hitTest, x, y)) ~= 0
 			end)
 		end
+		StartFrameLoop(mode, options, paintLibrary)
 	end)
 	if not ok then
-		if InputCleanup then
-			InputCleanup()
-		end
-		InputPump, InputPost, InputCleanup = nil, nil, nil
-		if backend.Destroy ~= nil then
-			pcall(backend.Destroy)
-		end
-		if TextMetrics ~= nil then
-			TextMetrics.Destroy()
-			TextMetrics = nil
-		end
-		Backend, RenderMode, RenderDrawData, ContextStyle = nil, nil, nil, nil
-		tclear(FontSlots)
+		StopContext()
 		error(err, 0)
 	end
-
-	Initialized = true
-	Generation += 1
-	StartFrameLoop(mode, options, paintLibrary)
 end
 
 local Instance -- what other bundles see of this one; defined below
 
 -- Removes every drawing, the frame loop and input, and destroys the context
-local function StopContext()
+function StopContext()
 	for _, connection in Connections do
 		pcall(function()
 			connection:Disconnect()
@@ -1470,6 +1433,8 @@ local function StopContext()
 	end
 	Backend, RenderMode, RenderDrawData, ContextStyle = nil, nil, nil, nil
 	tclear(FontSlots)
+	LastClock, IOState = nil, 0
+	LastFrameError, LastFrameErrorTime = nil, 0
 	Initialized = false
 	InFrame, CurrentScript = false, nil
 	for _, script in Scripts do
@@ -1479,7 +1444,11 @@ local function StopContext()
 	end
 	tclear(Scripts)
 	tclear(LoadedAddons) -- their objects live in the context's memory
-	HostImports = nil
+	if Api.OnShutdown ~= nil then
+		Api.OnShutdown()
+	end
+	Api.Exports, Exports, MemoryBox, HostImports, Options = nil, nil, nil, nil, nil
+	tclear(F)
 	if Group ~= nil and Group.Host == Instance then
 		Group.Host = nil
 	end
@@ -1707,6 +1676,12 @@ local function LoadAddon(addon)
 	return loaded
 end
 
+local function LoadScriptAddons(script)
+	for _, addon in script.Addons do
+		LoadAddon(addon)
+	end
+end
+
 local function RunScript(script, stackPointer)
 	local style, font = script.Style or 0, script.FontPtr or 0
 	CurrentScript = script
@@ -1850,9 +1825,7 @@ end
 -- Adds a script. `restore`: style values read from another bundle, used instead of the script's Theme and Scale.
 function Instance.Attach(script, restore)
 	local options = script.Options
-	for _, addon in script.Addons do
-		LoadAddon(addon)
-	end
+	LoadScriptAddons(script)
 	script.Instance = Instance
 	if #Scripts > 0 then
 		script.Style = (F.rbx_style_new[1](F.rbx_style_new))
@@ -1947,7 +1920,7 @@ local function BindScript(script, instance)
 end
 
 -- Moves the scripts of another bundle's context to this bundle, which has everything that one has
-local function TakeOver(old)
+local function TakeOver(old, incoming)
 	local moving = old.Scripts()
 	local styles, addons = {}, {}
 	for index, script in moving do
@@ -1957,6 +1930,11 @@ local function TakeOver(old)
 	local ini = old.SaveIni()
 	StartContext(moving[1].Options, old.RenderMode())
 	local ok, err = pcall(function()
+		-- Linking or installing an addon can fail. Do it before changing any script that still belongs to the old host.
+		for _, script in moving do
+			LoadScriptAddons(script)
+		end
+		LoadScriptAddons(incoming)
 		Raw.LoadIniSettings(ini)
 		for index, script in moving do
 			Instance.Attach(script, styles[index])
@@ -2009,7 +1987,7 @@ function ScriptFunctions.Init(options)
 			host.Attach(Script)
 			BindScript(Script, host)
 		elseif not Initialized and not host.InFrame() and Covers(Features, host.Features) then
-			TakeOver(host)
+			TakeOver(host, Script)
 			group.Host, Group = Instance, group
 			Instance.Attach(Script)
 			BindScript(Script, Instance)
@@ -2062,10 +2040,17 @@ function ScriptFunctions.IsInitialized()
 end
 
 function ScriptFunctions.OnFrame(callback)
-	table.insert(Script.Callbacks, callback)
+	-- A distinct function per registration keeps the callback list compatible with other sharing bundles.
+	local function invoke(imgui)
+		if callback ~= nil then
+			callback(imgui)
+		end
+	end
+	table.insert(Script.Callbacks, invoke)
 	return {
 		Disconnect = function()
-			local index = table.find(Script.Callbacks, callback)
+			callback = nil -- A frame may still be iterating a snapshot containing invoke.
+			local index = table.find(Script.Callbacks, invoke)
 			if index then
 				table.remove(Script.Callbacks, index)
 			end
